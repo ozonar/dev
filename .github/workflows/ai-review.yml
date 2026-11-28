@@ -2,9 +2,9 @@ name: AI Review
 
 on:
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
   push:
-    branches: [ main, master ]
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -18,6 +18,7 @@ jobs:
       LLM_ENDPOINT: https://3qa.ru/api/v1/chat/completions
       LLM_MODEL: deepseek/deepseek-v4.1-flash
       LLM_TOKEN: ${{ secrets.LLM_REVIEW_TOKEN }}
+      REVIEW_SCOPE: ${{ github.event_name == 'pull_request' && format('--branch={0}', github.base_ref) || '--commit=1' }}
     steps:
       # Без токена ревью невозможно: падаем, чтобы ошибка конфигурации
       # не маскировалась зелёным статусом job.
@@ -44,35 +45,46 @@ jobs:
 
       # PR: проверяются изменения относительно базовой ветки.
       # Push: проверяется последний коммит.
-      # Команда завершается с кодом 1 при критических проблемах, поэтому
-      # job падает и блокирует merge.
-      - name: Run AI review
+      # Команда завершается с кодом 1 при проблемах, поэтому job падает
+      # и блокирует merge.
+      - name: Run static review
+        id: static-review
         shell: bash
         run: |
           set -o pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            SCOPE="--branch=${{ github.base_ref }}"
-          else
-            SCOPE="--commit=1"
-          fi
-          "$RUNNER_TEMP/dev" review ai $SCOPE 2>&1 | tee "$RUNNER_TEMP/ai-review.log"
+          "$RUNNER_TEMP/dev" review $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/static-review.log"
 
-      - name: Publish AI review summary
+      # AI-ревью выполняется даже при падении статической проверки:
+      # в комментарий к PR должны попасть оба отчёта.
+      - name: Run AI review
         if: always()
         shell: bash
         run: |
-          if [ -f "$RUNNER_TEMP/ai-review.log" ]; then
-            {
+          set -o pipefail
+          "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/ai-review.log"
+
+      - name: Publish review summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            if [ -f "$RUNNER_TEMP/static-review.log" ]; then
+              echo "## Static code review"
+              echo '```'
+              cat "$RUNNER_TEMP/static-review.log"
+              echo '```'
+            fi
+            if [ -f "$RUNNER_TEMP/ai-review.log" ]; then
               echo "## AI code review"
               echo '```'
               cat "$RUNNER_TEMP/ai-review.log"
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Комментарий к PR: обновляем существующий комментарий бота по маркеру,
       # чтобы повторные запуски не создавали дубликаты обсуждений.
-      - name: Publish AI review comment
+      - name: Publish review comment
         if: always() && github.event_name == 'pull_request'
         shell: bash
         env:
@@ -81,19 +93,32 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          if [ ! -f "$RUNNER_TEMP/ai-review.log" ]; then
-            echo "AI review log is missing, nothing to publish."
-            exit 1
+          AI_LOG="$RUNNER_TEMP/ai-review.log"
+          STATIC_LOG="$RUNNER_TEMP/static-review.log"
+          if [ ! -f "$AI_LOG" ] && [ ! -f "$STATIC_LOG" ]; then
+            echo "No review logs found, nothing to publish."
+            exit 0
           fi
 
           MARKER="<!-- ai-review-comment -->"
           COMMENT_FILE="$RUNNER_TEMP/ai-review-comment.md"
           {
             echo "$MARKER"
-            echo "## AI code review"
-            echo '```'
-            cat "$RUNNER_TEMP/ai-review.log"
-            echo '```'
+            echo "## Code review"
+            if [ -f "$STATIC_LOG" ]; then
+              echo
+              echo "### Static code review"
+              echo '```'
+              cat "$STATIC_LOG"
+              echo '```'
+            fi
+            if [ -f "$AI_LOG" ]; then
+              echo
+              echo "### AI code review"
+              echo '```'
+              cat "$AI_LOG"
+              echo '```'
+            fi
           } > "$COMMENT_FILE"
 
           # GitHub ограничивает тело комментария 65536 символами.
@@ -107,16 +132,19 @@ jobs:
             } > "$COMMENT_FILE"
           fi
 
+          PAYLOAD_FILE="$RUNNER_TEMP/ai-review-comment.json"
+          jq -n --rawfile body "$COMMENT_FILE" '{body: $body}' > "$PAYLOAD_FILE"
+
           EXISTING_IDS="$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- ai-review-comment -->"))) | .id')"
           EXISTING_ID="${EXISTING_IDS%%$'\n'*}"
 
           if [ -n "$EXISTING_ID" ]; then
             gh api -X PATCH "repos/$REPO/issues/comments/$EXISTING_ID" \
-              -f body=@"$COMMENT_FILE" > /dev/null
+              --input "$PAYLOAD_FILE" > /dev/null
             echo "Updated existing review comment $EXISTING_ID."
           else
             gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" \
-              -f body=@"$COMMENT_FILE" > /dev/null
+              --input "$PAYLOAD_FILE" > /dev/null
             echo "Created new review comment."
           fi
