@@ -14,7 +14,9 @@ func systemFDInfo() (used, max int64) {
 		return 0, 0
 	}
 	var open, free, limit int64
-	fmt.Sscanf(s, "%d %d %d", &open, &free, &limit)
+	if _, err := fmt.Sscanf(s, "%d %d %d", &open, &free, &limit); err != nil {
+		return 0, 0
+	}
 	return open, limit
 }
 

@@ -1,4 +1,4 @@
-name: AI Review
+name: Code Review
 
 on:
   pull_request:
@@ -8,17 +8,117 @@ on:
 
 permissions:
   contents: read
-  # Нужно для публикации комментария с результатом ревью в PR.
+  # Нужно для публикации комментариев с результатами ревью в PR.
   pull-requests: write
 
+# Объём проверки общий для статического и AI-ревью:
+# PR — diff с базовой веткой, push — последний коммит.
+env:
+  REVIEW_SCOPE: ${{ github.event_name == 'pull_request' && format('--branch={0}', github.base_ref) || '--commit=1' }}
+
 jobs:
+  # Собираем утилиту один раз и передаём артефактом остальным job'ам,
+  # чтобы не собирать её дважды.
+  build:
+    name: Build dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+
+      - name: Build dev
+        run: go build -trimpath -o "$RUNNER_TEMP/dev" ./cmd/dev
+
+      - name: Upload dev
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev
+          path: ${{ runner.temp }}/dev
+          retention-days: 1
+          if-no-files-found: error
+
+  # Статическая проверка кода линтерами. Отдельный job, чтобы её падение
+  # отображалось собственным check-run и не выглядело как падение AI-ревью.
+  static-review:
+    name: Static review
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Полная история нужна для diff с базовой веткой.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+
+      - name: Download dev
+        uses: actions/download-artifact@v4
+        with:
+          name: dev
+          path: ${{ runner.temp }}
+
+      - name: Make dev executable
+        run: chmod +x "$RUNNER_TEMP/dev"
+
+      # Линтеры скачиваются в ~/dev-command: кэш избавляет от повторной
+      # загрузки между запусками.
+      - name: Cache dev toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/dev-command
+          key: dev-tools-${{ runner.os }}
+
+      # Команда завершается с кодом 1 при найденных проблемах, поэтому
+      # job падает и блокирует merge.
+      - name: Run static review
+        shell: bash
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/dev" review $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/static-review.log"
+
+      - name: Publish summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$RUNNER_TEMP/static-review.log" ]; then
+            {
+              echo "## Static code review"
+              echo
+              cat "$RUNNER_TEMP/static-review.log"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Комментарий публикуется только для PR: в push-событии PR нет.
+      - name: Publish comment
+        if: always() && github.event_name == 'pull_request'
+        uses: ./.github/actions/publish-review-comment
+        with:
+          marker: '<!-- static-review-comment -->'
+          title: 'Static code review'
+          log-file: ${{ runner.temp }}/static-review.log
+          repo: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+          token: ${{ github.token }}
+
+  # AI-ревью. Отдельный job, чтобы его результат отображался собственным
+  # check-run независимо от статической проверки.
   ai-review:
+    name: AI review
+    needs: build
     runs-on: ubuntu-latest
     env:
       LLM_ENDPOINT: https://3qa.ru/api/v1/chat/completions
       LLM_MODEL: deepseek/deepseek-v4.1-flash
       LLM_TOKEN: ${{ secrets.LLM_REVIEW_TOKEN }}
-      REVIEW_SCOPE: ${{ github.event_name == 'pull_request' && format('--branch={0}', github.base_ref) || '--commit=1' }}
     steps:
       # Без токена ревью невозможно: падаем, чтобы ошибка конфигурации
       # не маскировалась зелёным статусом job.
@@ -40,111 +140,41 @@ jobs:
         with:
           go-version: '1.27.3'
 
-      - name: Build dev
-        run: go build -trimpath -o "$RUNNER_TEMP/dev" ./cmd/dev
+      - name: Download dev
+        uses: actions/download-artifact@v4
+        with:
+          name: dev
+          path: ${{ runner.temp }}
 
-      # PR: проверяются изменения относительно базовой ветки.
-      # Push: проверяется последний коммит.
-      # Команда завершается с кодом 1 при проблемах, поэтому job падает
-      # и блокирует merge.
-      - name: Run static review
-        id: static-review
-        shell: bash
-        run: |
-          set -o pipefail
-          "$RUNNER_TEMP/dev" review $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/static-review.log"
+      - name: Make dev executable
+        run: chmod +x "$RUNNER_TEMP/dev"
 
-      # AI-ревью выполняется даже при падении статической проверки:
-      # в комментарий к PR должны попасть оба отчёта.
       - name: Run AI review
-        if: always()
         shell: bash
         run: |
           set -o pipefail
           "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/ai-review.log"
 
-      - name: Publish review summary
+      - name: Publish summary
         if: always()
         shell: bash
         run: |
-          {
-            if [ -f "$RUNNER_TEMP/static-review.log" ]; then
-              echo "## Static code review"
-              echo '```'
-              cat "$RUNNER_TEMP/static-review.log"
-              echo '```'
-            fi
-            if [ -f "$RUNNER_TEMP/ai-review.log" ]; then
-              echo "## AI code review"
-              echo '```'
-              cat "$RUNNER_TEMP/ai-review.log"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # Комментарий к PR: обновляем существующий комментарий бота по маркеру,
-      # чтобы повторные запуски не создавали дубликаты обсуждений.
-      - name: Publish review comment
-        if: always() && github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          AI_LOG="$RUNNER_TEMP/ai-review.log"
-          STATIC_LOG="$RUNNER_TEMP/static-review.log"
-          if [ ! -f "$AI_LOG" ] && [ ! -f "$STATIC_LOG" ]; then
-            echo "No review logs found, nothing to publish."
-            exit 0
-          fi
-
-          MARKER="<!-- ai-review-comment -->"
-          COMMENT_FILE="$RUNNER_TEMP/ai-review-comment.md"
-          {
-            echo "$MARKER"
-            echo "## Code review"
-            if [ -f "$STATIC_LOG" ]; then
-              echo
-              echo "### Static code review"
-              echo '```'
-              cat "$STATIC_LOG"
-              echo '```'
-            fi
-            if [ -f "$AI_LOG" ]; then
-              echo
-              echo "### AI code review"
-              echo '```'
-              cat "$AI_LOG"
-              echo '```'
-            fi
-          } > "$COMMENT_FILE"
-
-          # GitHub ограничивает тело комментария 65536 символами.
-          MAX_BYTES=60000
-          if [ "$(wc -c < "$COMMENT_FILE")" -gt "$MAX_BYTES" ]; then
-            head -c "$MAX_BYTES" "$COMMENT_FILE" \
-              | iconv -f UTF-8 -t UTF-8 -c > "$RUNNER_TEMP/ai-review-comment.truncated.md"
+          if [ -f "$RUNNER_TEMP/ai-review.log" ]; then
             {
-              cat "$RUNNER_TEMP/ai-review-comment.truncated.md"
-              printf '\n_Review log truncated, the full log is available in the job summary._\n'
-            } > "$COMMENT_FILE"
+              echo "## AI code review"
+              echo
+              cat "$RUNNER_TEMP/ai-review.log"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          PAYLOAD_FILE="$RUNNER_TEMP/ai-review-comment.json"
-          jq -n --rawfile body "$COMMENT_FILE" '{body: $body}' > "$PAYLOAD_FILE"
-
-          EXISTING_IDS="$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- ai-review-comment -->"))) | .id')"
-          EXISTING_ID="${EXISTING_IDS%%$'\n'*}"
-
-          if [ -n "$EXISTING_ID" ]; then
-            gh api -X PATCH "repos/$REPO/issues/comments/$EXISTING_ID" \
-              --input "$PAYLOAD_FILE" > /dev/null
-            echo "Updated existing review comment $EXISTING_ID."
-          else
-            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" \
-              --input "$PAYLOAD_FILE" > /dev/null
-            echo "Created new review comment."
-          fi
+      # Комментарий публикуется только для PR: в push-событии PR нет.
+      - name: Publish comment
+        if: always() && github.event_name == 'pull_request'
+        uses: ./.github/actions/publish-review-comment
+        with:
+          marker: '<!-- ai-review-comment -->'
+          title: 'AI code review'
+          log-file: ${{ runner.temp }}/ai-review.log
+          repo: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+          token: ${{ github.token }}

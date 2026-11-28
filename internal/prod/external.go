@@ -23,7 +23,7 @@ func loadExternalDeps() []externalDep {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var deps []externalDep
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {

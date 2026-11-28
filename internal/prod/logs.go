@@ -130,14 +130,16 @@ func openJournal(unit string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	cmd := exec.Command("journalctl", "-u", unit, "-n", strconv.Itoa(journalLines), "--no-pager")
 	cmd.Stdout = tmp
 	if err := cmd.Run(); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return err
 	}
-	tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
 
 	// Перехватываем Ctrl+C, чтобы lnav успел корректно восстановить терминал,
 	// а временный файл был удалён.
@@ -146,7 +148,7 @@ func openJournal(unit string) error {
 	defer signal.Stop(sigCh)
 	go func() {
 		<-sigCh
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 	}()
 
 	// Открываем файл в lnav.

@@ -38,7 +38,7 @@ func isPortOpen(addr string) bool {
 	if err != nil {
 		return false
 	}
-	c.Close()
+	_ = c.Close()
 	return true
 }
 
@@ -57,7 +57,7 @@ func collectPostgres(prev *Report) *Category {
 		cat.Present = false
 		return cat
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	db.SetConnMaxLifetime(5 * time.Second)
 	if err := db.Ping(); err != nil {
 		// Не удалось подключиться — не показываем категорию.
