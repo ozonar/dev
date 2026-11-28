@@ -2,7 +2,7 @@ name: Prod
 
 "on":
   push:
-    branches: [ main, master ]
+    branches: [ main ]
     paths:
       - 'cmd/prod/**'
       - 'internal/prod/**'
@@ -10,7 +10,7 @@ name: Prod
       - 'internal/install/**'
       - '.github/workflows/prod.yml'
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
     paths:
       - 'cmd/prod/**'
       - 'internal/prod/**'

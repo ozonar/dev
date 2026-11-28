@@ -1,0 +1,9 @@
+=== YAML ===
+BUILD_JOBS ['targets', 'build', 'test', 'release']
+BUILD_TRIGGERS {'push': {'branches': ['main']}, 'pull_request': {'branches': ['main']}, 'release': {'types': ['created']}}
+PROD_TRIGGERS {'push': {'branches': ['main'], 'paths': ['cmd/prod/**', 'internal/prod/**', 'internal/update/**', 'internal/install/**', '.github/workflows/prod.yml']}, 'pull_request': {'branches': ['main'], 'paths': ['cmd/prod/**', 'internal/prod/**', 'internal/update/**', 'internal/install/**', '.github/workflows/prod.yml']}, 'release': {'types': ['created']}}
+MATRIX_EXPR ${{ fromJson(needs.targets.outputs.include) }}
+=== TARGETS SCRIPT ===
+pull_request 1 ['dev-linux-amd64']
+push 5 ['dev-linux-amd64', 'dev-windows-amd64.exe', 'dev-darwin-amd64', 'dev-darwin-arm64', 'dev-android-arm64']
+release 5 ['dev-linux-amd64', 'dev-windows-amd64.exe', 'dev-darwin-amd64', 'dev-darwin-arm64', 'dev-android-arm64']

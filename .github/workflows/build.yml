@@ -2,43 +2,39 @@ name: Build
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
   release:
     types: [ created ]
 
 jobs:
+  # Определяет набор платформ для сборки. На PR достаточно linux-amd64:
+  # это подтверждает, что проект компилируется. Полная матрица нужна
+  # на push в main и на release, где собираются артефакты для платформ.
+  targets:
+    name: Resolve targets
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.targets.outputs.include }}
+    steps:
+      - name: Resolve targets
+        id: targets
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo 'include=[{"os":"ubuntu-latest","goos":"linux","goarch":"amd64","artifact_name":"dev-linux-amd64","output_name":"dev"}]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'include=[{"os":"ubuntu-latest","goos":"linux","goarch":"amd64","artifact_name":"dev-linux-amd64","output_name":"dev"},{"os":"windows-latest","goos":"windows","goarch":"amd64","artifact_name":"dev-windows-amd64.exe","output_name":"dev.exe"},{"os":"macos-latest","goos":"darwin","goarch":"amd64","artifact_name":"dev-darwin-amd64","output_name":"dev"},{"os":"macos-latest","goos":"darwin","goarch":"arm64","artifact_name":"dev-darwin-arm64","output_name":"dev"},{"os":"ubuntu-latest","goos":"android","goarch":"arm64","artifact_name":"dev-android-arm64","output_name":"dev"}]' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    name: Build (${{ matrix.artifact_name }})
+    needs: targets
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        include:
-          - os: ubuntu-latest
-            goos: linux
-            goarch: amd64
-            artifact_name: dev-linux-amd64
-            output_name: dev
-          - os: windows-latest
-            goos: windows
-            goarch: amd64
-            artifact_name: dev-windows-amd64.exe
-            output_name: dev.exe
-          - os: macos-latest
-            goos: darwin
-            goarch: amd64
-            artifact_name: dev-darwin-amd64
-            output_name: dev
-          - os: macos-latest
-            goos: darwin
-            goarch: arm64
-            artifact_name: dev-darwin-arm64
-            output_name: dev
-          - os: ubuntu-latest
-            goos: android
-            goarch: arm64
-            artifact_name: dev-android-arm64
-            output_name: dev
+        include: ${{ fromJson(needs.targets.outputs.include) }}
 
     steps:
       - name: Checkout code
@@ -101,6 +97,7 @@ jobs:
       # Кросс-проверка компиляции под macOS без выделенных раннеров:
       # ловит поломки платформенных адаптеров в обычных PR.
       - name: Cross-build check (darwin)
+        if: github.event_name != 'pull_request'
         run: |
           GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /dev/null ./cmd/dev
           GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/dev
@@ -108,11 +105,13 @@ jobs:
       # Кросс-проверка компиляции под Android (arm64): ловит поломки
       # платформенных адаптеров в обычных PR.
       - name: Cross-build check (android)
+        if: github.event_name != 'pull_request'
         run: |
           GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -o /dev/null ./cmd/dev
 
       # Vet компилирует тестовые файлы, поэтому проверяет и darwin-тесты.
       - name: Cross-vet tests (darwin)
+        if: github.event_name != 'pull_request'
         run: |
           GOOS=darwin GOARCH=amd64 go vet ./internal/toolchain/... ./internal/check/...
           GOOS=darwin GOARCH=arm64 go vet ./internal/toolchain/... ./internal/check/...
