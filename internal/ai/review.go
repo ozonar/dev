@@ -40,15 +40,16 @@ func parseVerdict(review string) Verdict {
 	return VerdictOK
 }
 
-// printVerdict выводит итог ревью по критическим проблемам.
+// printVerdict выводит итог ревью по критическим проблемам в stderr:
+// stdout зарезервирован под сам текст ревью.
 func printVerdict(v Verdict) {
 	switch v {
 	case VerdictCritical:
-		i18n.Red("AI review verdict: CRITICAL")
+		i18n.RedErr("AI review verdict: CRITICAL")
 	case VerdictOK:
-		i18n.Green("AI review verdict: OK")
+		i18n.GreenErr("AI review verdict: OK")
 	default:
-		i18n.Yellow("AI review verdict: unknown (the model did not report a verdict)")
+		i18n.YellowErr("AI review verdict: unknown (the model did not report a verdict)")
 	}
 }
 
@@ -138,7 +139,7 @@ func replaceInline(s, marker string, wrap func(string) string) string {
 func RunCodeReview(text, instruction string) (Verdict, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
-		i18n.Red("Config error: %v", err)
+		i18n.RedErr("Config error: %v", err)
 		if err := InteractiveEditConfig(); err != nil {
 			return VerdictUnknown, err
 		}
@@ -154,16 +155,14 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 		{Role: "user", Content: strings.TrimSpace(instruction)},
 	}
 
-	i18n.Cyan("Sending code to LLM for review...")
+	i18n.CyanErr("Sending code to LLM for review...")
 	review, err := queryReviewText(cfg, history)
 	if err != nil {
 		return VerdictUnknown, err
 	}
 
-	fmt.Println()
-	i18n.Green("=== AI Code Review ===")
+	i18n.GreenErr("=== AI Code Review ===")
 	fmt.Println(renderMarkdown(review))
-	fmt.Println()
 
 	verdict := parseVerdict(review)
 	printVerdict(verdict)

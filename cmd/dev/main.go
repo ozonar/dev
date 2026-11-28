@@ -1096,18 +1096,18 @@ func runCheckAI(text string) {
 	cwd, _ := os.Getwd()
 	opts := check.Options{Expand: checkExpand}
 	if err := applyCheckScopeFlags(&opts); err != nil {
-		i18n.Red("Error: %v", err)
+		i18n.RedErr("Error: %v", err)
 		os.Exit(1)
 	}
 
 	info, err := detectProject(cwd)
 	if err != nil {
-		i18n.Red("Error detecting project: %v", err)
+		i18n.RedErr("Error detecting project: %v", err)
 		os.Exit(1)
 	}
 
 	if err := check.RunAI(info, opts, text); err != nil {
-		i18n.Red("AI check failed: %v", err)
+		i18n.RedErr("AI check failed: %v", err)
 		os.Exit(1)
 	}
 }

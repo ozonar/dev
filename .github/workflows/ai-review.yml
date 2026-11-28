@@ -97,9 +97,11 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Комментарий публикуется только для PR: в push-событии PR нет.
+      # Успешную статическую проверку не показываем в комментарии: она
+      # не несёт полезной информации. Комментарий нужен только при падении
+      # и только для PR (в push-событии PR нет).
       - name: Publish comment
-        if: always() && github.event_name == 'pull_request'
+        if: failure() && github.event_name == 'pull_request'
         uses: ./.github/actions/publish-review-comment
         with:
           marker: '<!-- static-review-comment -->'
@@ -149,11 +151,17 @@ jobs:
       - name: Make dev executable
         run: chmod +x "$RUNNER_TEMP/dev"
 
+      # Stdout содержит только текст ревью, служебный вывод идёт в stderr.
+      # В лог для комментария пишем stdout, диагностику показываем в логе job.
       - name: Run AI review
         shell: bash
         run: |
-          set -o pipefail
-          "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE 2>&1 | tee "$RUNNER_TEMP/ai-review.log"
+          "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE \
+            > "$RUNNER_TEMP/ai-review.log" \
+            2> "$RUNNER_TEMP/ai-review.console"
+          status=$?
+          cat "$RUNNER_TEMP/ai-review.console" >&2
+          exit $status
 
       - name: Publish summary
         if: always()

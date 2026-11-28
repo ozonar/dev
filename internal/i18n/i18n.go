@@ -230,6 +230,26 @@ func Yellow(format string, a ...interface{}) { color.Yellow(noArgs(format, a...)
 // Cyan печатает переведённое сообщение голубым.
 func Cyan(format string, a ...interface{}) { color.Cyan(noArgs(format, a...)) }
 
+// RedErr печатает переведённое сообщение красным в stderr.
+func RedErr(format string, a ...interface{}) {
+	_, _ = color.New(color.FgRed).Fprintln(color.Error, noArgs(format, a...))
+}
+
+// GreenErr печатает переведённое сообщение зелёным в stderr.
+func GreenErr(format string, a ...interface{}) {
+	_, _ = color.New(color.FgGreen).Fprintln(color.Error, noArgs(format, a...))
+}
+
+// YellowErr печатает переведённое сообщение жёлтым в stderr.
+func YellowErr(format string, a ...interface{}) {
+	_, _ = color.New(color.FgYellow).Fprintln(color.Error, noArgs(format, a...))
+}
+
+// CyanErr печатает переведённое сообщение голубым в stderr.
+func CyanErr(format string, a ...interface{}) {
+	_, _ = color.New(color.FgCyan).Fprintln(color.Error, noArgs(format, a...))
+}
+
 // White печатает переведённое сообщение белым.
 func White(format string, a ...interface{}) { color.White(noArgs(format, a...)) }
 

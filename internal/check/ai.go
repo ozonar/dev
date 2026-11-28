@@ -26,7 +26,7 @@ var (
 // язык из флагов выполняются на уровне команд перед вызовом).
 // Возвращает ErrCriticalFindings или ErrVerdictUnknown, если ревью не пройдено.
 func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
-	i18n.Green("Project: %s (%s)", info.Language, info.Framework)
+	i18n.GreenErr("Project: %s (%s)", info.Language, info.Framework)
 
 	// Определяем объём проверки.
 	scope := resolveScopeForAI(opts)
@@ -36,7 +36,7 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 
 	// Если отправить нечего — выходим.
 	if text == "" {
-		i18n.Yellow("Nothing to send. Aborting review.")
+		i18n.YellowErr("Nothing to send. Aborting review.")
 		return nil
 	}
 
@@ -46,15 +46,15 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 		var added int
 		text, added = expandChangesToFunctions(text, ai.MaxReviewTotalChars)
 		if added > 0 {
-			i18n.Cyan("Expanded context: %d function(s) added, total %s of %s budget.",
+			i18n.CyanErr("Expanded context: %d function(s) added, total %s of %s budget.",
 				added, formatSize(len([]rune(text))), formatSize(ai.MaxReviewTotalChars))
 		} else {
-			i18n.Yellow("Context expansion added nothing: no diff hunks or budget exhausted.")
+			i18n.YellowErr("Context expansion added nothing: no diff hunks or budget exhausted.")
 		}
 	} else if len([]rune(text)) > ai.MaxReviewTotalChars {
 		// Ограничиваем размер отправляемого кода общим лимитом символов на ревью.
 		// Обрезаем по рунам, чтобы не разорвать многобайтовый символ UTF-8.
-		i18n.Yellow("Code exceeds %d characters, truncating.", ai.MaxReviewTotalChars)
+		i18n.YellowErr("Code exceeds %d characters, truncating.", ai.MaxReviewTotalChars)
 		text = ai.ClampToChars(text, ai.MaxReviewTotalChars)
 	}
 
