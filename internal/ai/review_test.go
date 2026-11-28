@@ -30,6 +30,19 @@ func TestBuildReviewPrompt_IncompleteContext(t *testing.T) {
 	}
 }
 
+// TestBuildReviewPrompt_NeuroslopCategory проверяет, что промпт содержит
+// четвёртую категорию — поиск признаков нейрослопа.
+func TestBuildReviewPrompt_NeuroslopCategory(t *testing.T) {
+	prompt := buildReviewPrompt("diff --git a/foo.go b/foo.go")
+
+	if !strings.Contains(prompt, "Признаки нейрослопа") {
+		t.Errorf("prompt should contain the neuroslop category")
+	}
+	if !strings.Contains(prompt, "два разных подхода для одних и тех же действий") {
+		t.Errorf("prompt should describe duplicated approaches as neuroslop")
+	}
+}
+
 // TestBuildReviewPrompt_EmptyText проверяет, что промпт корректен при
 // пустом тексте (промпт собирается, но код отсутствует).
 func TestBuildReviewPrompt_EmptyText(t *testing.T) {
