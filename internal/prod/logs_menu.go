@@ -110,7 +110,11 @@ func openFolderLogs(cwd string, reader *bufio.Reader) {
 // плюс найденные файлы. Если файлов нет — открывает journal сразу.
 func openServiceLogs(s ServiceInfo, reader *bufio.Reader) {
 	entries := ServiceLogSources(s)
-	if len(entries) <= 1 {
+	if len(entries) == 0 {
+		fmt.Println(colors.Yellow("No log sources found for " + s.Name + "."))
+		return
+	}
+	if len(entries) == 1 {
 		openLogEntry(entries[0])
 		return
 	}

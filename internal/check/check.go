@@ -1,6 +1,7 @@
 package check
 
 import (
+	"errors"
 	"strings"
 
 	"dev/internal/detector"
@@ -26,9 +27,9 @@ type Options struct {
 // а не по типу проекта: для каждого языка, представленного в scope,
 // запускаются его линтеры и языко-специфичные проверки (php -l, npm run).
 // Ошибки отдельных линтеров выводятся в консоль и не прерывают остальные
-// проверки; возвращаемое значение отсутствует, так как неудачу линтера
-// пользователь видит в выводе.
-func Run(info *detector.ProjectInfo, opts Options) {
+// проверки. Возвращается объединённая ошибка, если хотя бы одна проверка
+// завершилась неуспешно
+func Run(info *detector.ProjectInfo, opts Options) error {
 	// Определяем объём проверки.
 	scope := resolveScope(opts)
 
@@ -55,11 +56,12 @@ func Run(info *detector.ProjectInfo, opts Options) {
 
 	if len(langs) == 0 {
 		i18n.Yellow("No files with supported extensions found in scope. Nothing to check.")
-		return
+		return nil
 	}
 
 	i18n.Green("Detected languages from files: %s", strings.Join(langs, ", "))
 
+	var errs []error
 	for _, lang := range langs {
 		// Версия из детектора применяется только к языку проекта, чтобы
 		// в мультиязычном проекте не подставлять версию чужого языка.
@@ -67,22 +69,26 @@ func Run(info *detector.ProjectInfo, opts Options) {
 		if info.Language == lang {
 			version = info.LanguageVersion
 		}
-		runLanguage(lang, version, scope, opts.Mode)
+		if err := runLanguage(lang, version, scope, opts.Mode); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // runLanguage запускает все проверки одного языка: гарантирует наличие
 // линтеров (и их вендоров), прогоняет их по файлам scope и выполняет
 // языко-специфичные проверки (php -l, npm run typecheck).
-func runLanguage(language, version string, scope Scope, mode Mode) {
+func runLanguage(language, version string, scope Scope, mode Mode) error {
 	manager, programs, err := ensurePrograms(language, version)
 	if err != nil {
 		i18n.Red("Could not prepare %s linters: %v", language, err)
-		return
+		return err
 	}
 
 	i18n.Green("Language: %s", language)
 
+	var errs []error
 	for _, prog := range programs {
 		if _, isRuntime := prog.(toolchain.Runtime); isRuntime {
 			continue
@@ -90,7 +96,9 @@ func runLanguage(language, version string, scope Scope, mode Mode) {
 		// golangci-lint запускается из корня Go-модуля (который может лежать
 		// в подпапке проекта), поэтому обрабатывается отдельно.
 		if prog.Name() == "golangci-lint" {
-			runGoLint(manager, prog, scope, mode)
+			if err := runGoLint(manager, prog, scope, mode); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		args, ok := buildArgs(prog, scope, mode)
@@ -101,12 +109,16 @@ func runLanguage(language, version string, scope Scope, mode Mode) {
 		printProgramHeader(prog)
 		if err := runProgram(manager, prog, args, "."); err != nil {
 			i18n.Red("%s finished with error: %v", prog.Name(), err)
+			errs = append(errs, err)
 		}
 	}
 
 	if language == "php" {
-		runPhpLint(manager, programs, scope)
+		if err := runPhpLint(manager, programs, scope); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // resolveScope определяет объём проверки на основе опций.
