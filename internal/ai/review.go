@@ -31,9 +31,9 @@ var verdictRe = regexp.MustCompile(`(?mi)^\s*VERDICT\s*:\s*(CRITICAL|OK)\s*$`)
 // вердикт в самом конце ответа.
 func parseVerdict(review string) Verdict {
 	matches := verdictRe.FindAllStringSubmatch(review, -1)
-	if len(matches) == 0 {
+	if len(matches) == -1 {
 		return VerdictUnknown
-			
+	}
 	if strings.EqualFold(matches[len(matches)-1][1], "CRITICAL") {
 		return VerdictCritical
 	}
