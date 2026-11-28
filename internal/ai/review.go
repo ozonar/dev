@@ -40,15 +40,16 @@ func parseVerdict(review string) Verdict {
 	return VerdictOK
 }
 
-// printVerdict выводит итог ревью по критическим проблемам.
+// printVerdict выводит итог ревью по критическим проблемам в stderr:
+// stdout зарезервирован под сам текст ревью.
 func printVerdict(v Verdict) {
 	switch v {
 	case VerdictCritical:
-		i18n.Red("AI review verdict: CRITICAL")
+		i18n.RedErr("AI review verdict: CRITICAL")
 	case VerdictOK:
-		i18n.Green("AI review verdict: OK")
+		i18n.GreenErr("AI review verdict: OK")
 	default:
-		i18n.Yellow("AI review verdict: unknown (the model did not report a verdict)")
+		i18n.YellowErr("AI review verdict: unknown (the model did not report a verdict)")
 	}
 }
 
@@ -73,12 +74,13 @@ func buildReviewPrompt(text string) string {
 1. **Критические проблемы** — только то, что реально ломает работу: runtime-баг, утечка ресурсов, уязвимость, потеря данных, неверная бизнес-логика. Если раздел пуст — напиши 'не обнаружено'.
 2. **Потенциальные проблемы** — замечания, которые не ломают работу сейчас: инфраструктура и процессы разработки, а также всё, что может сломаться при определённых условиях или в будущем.
 3. **Стиль и поддерживаемость** — замечания о читаемости и поддержке кода, которые не влияют на его работу.
+4. **Признаки нейрослопа** — места, подозрительные с точки зрения интерфейса и логики: два разных подхода для одних и тех же действий, показ пользователю того, что ему не нужно или не обязательно видеть, странная логика там, где можно очевидно проще, лишние сущности, обёртки и абстракции без пользы. Если таких мест нет — напиши 'не обнаружено'.
 
 Правила:
 - Опирайся ТОЛЬКО на предоставленный код. Не придумывай контекст.
 - Для каждой проблемы укажи файл (если известен) и краткое описание.
 - Отделяй действительно критичное от косметики.
-- Критичность определяется поломкой работы: runtime, безопасность, данные, бизнес-логика. Всё остальное относится к разделам 2 или 3.
+- Критичность определяется поломкой работы: runtime, безопасность, данные, бизнес-логика. Всё остальное относится к разделам 2, 3 или 4.
 
 Обязательное завершение ответа — отдельная последняя строка с вердиктом:
 VERDICT: CRITICAL — если обнаружена хотя бы одна критическая проблема;
@@ -138,7 +140,7 @@ func replaceInline(s, marker string, wrap func(string) string) string {
 func RunCodeReview(text, instruction string) (Verdict, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
-		i18n.Red("Config error: %v", err)
+		i18n.RedErr("Config error: %v", err)
 		if err := InteractiveEditConfig(); err != nil {
 			return VerdictUnknown, err
 		}
@@ -154,16 +156,14 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 		{Role: "user", Content: strings.TrimSpace(instruction)},
 	}
 
-	i18n.Cyan("Sending code to LLM for review...")
+	i18n.CyanErr("Sending code to LLM for review...")
 	review, err := queryReviewText(cfg, history)
 	if err != nil {
 		return VerdictUnknown, err
 	}
 
-	fmt.Println()
-	i18n.Green("=== AI Code Review ===")
+	i18n.GreenErr("=== AI Code Review ===")
 	fmt.Println(renderMarkdown(review))
-	fmt.Println()
 
 	verdict := parseVerdict(review)
 	printVerdict(verdict)

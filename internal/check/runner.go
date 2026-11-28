@@ -1,6 +1,7 @@
 package check
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -122,20 +123,23 @@ func runProgram(manager *toolchain.Manager, prog toolchain.Executable, args []st
 // пересчитанными относительно него: golangci-lint работает только внутри
 // своего модуля и не принимает пути извне. Если ни одного модуля не найдено,
 // линтер пропускается с предупреждением (запуск всё равно упал бы с ошибкой
-// "no go files to analyze").
-func runGoLint(manager *toolchain.Manager, prog toolchain.Executable, scope Scope, mode Mode) {
+// "no go files to analyze"). Возвращает объединённую ошибку запусков.
+func runGoLint(manager *toolchain.Manager, prog toolchain.Executable, scope Scope, mode Mode) error {
 	runs := goLintRuns(scope)
 	if len(runs) == 0 {
 		i18n.Yellow("No Go module found for Go files in scope. Skipping %s.", prog.Name())
-		return
+		return nil
 	}
+	var errs []error
 	for _, r := range runs {
 		printProgramHeader(prog)
 		args := buildGoLintArgs(r, mode)
 		if err := runProgram(manager, prog, args, r.Dir); err != nil {
 			i18n.Red("%s finished with error: %v", prog.Name(), err)
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // printProgramHeader выводит заголовок перед запуском программы.
@@ -146,12 +150,12 @@ func printProgramHeader(prog toolchain.Executable) {
 
 // runPhpLint запускает синтаксическую проверку php -l для PHP-файлов scope.
 // Файлов нет — проверка просто пропускается, как и остальные линтеры
-// при отсутствии подходящих файлов.
-func runPhpLint(manager *toolchain.Manager, programs []toolchain.Executable, scope Scope) {
+// при отсутствии подходящих файлов. Возвращает объединённую ошибку проверок.
+func runPhpLint(manager *toolchain.Manager, programs []toolchain.Executable, scope Scope) error {
 	files := scope.FilesWithExt(".php")
 	if len(files) == 0 {
 		i18n.Yellow("No PHP files in scope. Skipping php -l.")
-		return
+		return nil
 	}
 
 	// Ищем php-рантайм среди установленных программ (он входит в Require
@@ -165,16 +169,19 @@ func runPhpLint(manager *toolchain.Manager, programs []toolchain.Executable, sco
 	}
 	if php == nil {
 		i18n.Yellow("PHP runtime not available. Skipping php -l.")
-		return
+		return nil
 	}
 
 	fmt.Println()
 	i18n.Cyan("=== php -l ===")
+	var errs []error
 	for _, f := range files {
 		if err := runProgram(manager, php, []string{"-l", f}, "."); err != nil {
 			i18n.Red("php -l %s finished with error: %v", f, err)
+			errs = append(errs, err)
 		}
 	}
+	return errors.Join(errs...)
 }
 
 // goDirArgs возвращает директории, пригодные для golangci-lint:

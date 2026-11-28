@@ -123,7 +123,9 @@ func ephemeralPortUsage() (float64, bool) {
 		return 0, false
 	}
 	var lo, hi int64
-	fmt.Sscanf(s, "%d %d", &lo, &hi)
+	if _, err := fmt.Sscanf(s, "%d %d", &lo, &hi); err != nil {
+		return 0, false
+	}
 	rangeSize := hi - lo
 	if rangeSize <= 0 {
 		return 0, false

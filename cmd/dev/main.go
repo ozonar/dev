@@ -1080,10 +1080,12 @@ func runCheck(opts check.Options) {
 	info, err := detectProject(cwd)
 	if err != nil {
 		i18n.Red("Error detecting project: %v", err)
-		return
+		os.Exit(1)
 	}
 
-	check.Run(info, opts)
+	if err := check.Run(info, opts); err != nil {
+		os.Exit(1)
+	}
 }
 
 // runCheckAI запускает AI-код-ревью изменённого кода.
@@ -1094,18 +1096,18 @@ func runCheckAI(text string) {
 	cwd, _ := os.Getwd()
 	opts := check.Options{Expand: checkExpand}
 	if err := applyCheckScopeFlags(&opts); err != nil {
-		i18n.Red("Error: %v", err)
+		i18n.RedErr("Error: %v", err)
 		os.Exit(1)
 	}
 
 	info, err := detectProject(cwd)
 	if err != nil {
-		i18n.Red("Error detecting project: %v", err)
+		i18n.RedErr("Error detecting project: %v", err)
 		os.Exit(1)
 	}
 
 	if err := check.RunAI(info, opts, text); err != nil {
-		i18n.Red("AI check failed: %v", err)
+		i18n.RedErr("AI check failed: %v", err)
 		os.Exit(1)
 	}
 }
@@ -1245,15 +1247,16 @@ func main() {
 		runRoot(args)
 	}
 
-	// PersistentPreRun выполняется после парсинга флагов: язык берётся из
-	// конфигурации приложения (ключ INTERFACE_LANG в main.conf); при его
-	// отсутствии определяется из окружения (LC_ALL/LC_MESSAGES/LANG).
-	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
-		i18n.SetLang(ai.LanguageFromConfig())
-	}
+	// Язык интерфейса определяется один раз до локализации справки: иначе
+	// --help использует язык окружения, а рабочие сообщения — язык из конфига
+	// (ключ INTERFACE_LANG в main.conf); при его отсутствии — из окружения.
+	i18n.SetLang(ai.LanguageFromConfig())
 
 	// Локализуем текст справки для всего дерева команд.
 	localizeCommandTree(rootCmd)
+
+	// Ошибку печатает main, а не cobra: иначе сообщение дублируется.
+	rootCmd.SilenceErrors = true
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, i18n.T("Error: %v", err))
