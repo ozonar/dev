@@ -104,12 +104,13 @@ func isRootBranch(name, def string) bool {
 	return name == def || name == "develop" || strings.HasPrefix(name, "release")
 }
 
-// recentBranches выбирает недавние некорневые ветки и сортирует их:
-// сначала ветки текущего пользователя, внутри групп — по дате коммита.
-func recentBranches(branches []branch, def string, since time.Time, limit int) []branch {
+// recentBranches выбирает недавние некорневые ветки, кроме текущей, и
+// сортирует их: сначала ветки текущего пользователя, внутри групп — по дате
+// коммита. Текущая ветка исключается, чтобы не предлагать переключение на неё.
+func recentBranches(branches []branch, def, cur string, since time.Time, limit int) []branch {
 	var out []branch
 	for _, b := range branches {
-		if isRootBranch(b.Name, def) || b.LastCommit.Before(since) {
+		if b.Name == cur || isRootBranch(b.Name, def) || b.LastCommit.Before(since) {
 			continue
 		}
 		out = append(out, b)

@@ -80,7 +80,7 @@ func Run(opts Options) error {
 		if err != nil {
 			return err
 		}
-		recent := recentBranches(locals, def, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
+		recent := recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
 		target, fromList, err = promptTarget(recent, opts.Days, opts.In)
 		if err != nil {
 			return err
@@ -144,7 +144,7 @@ func RunCopy(opts CopyOptions) error {
 		if err != nil {
 			return err
 		}
-		recent := recentBranches(locals, def, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
+		recent := recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
 		printRecent(recent, opts.Days)
 		target = promptLine(opts.In, "New branch name: ")
 		if target == "" {

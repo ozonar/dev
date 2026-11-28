@@ -92,7 +92,7 @@ func TestRecentBranchesFiltersRootsAndSortsMine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listLocalBranches: %v", err)
 	}
-	recent := recentBranches(branches, "main", time.Now().AddDate(0, 0, -DefaultDays), 20)
+	recent := recentBranches(branches, "main", "main", time.Now().AddDate(0, 0, -DefaultDays), 20)
 
 	var names []string
 	for _, b := range recent {
@@ -108,6 +108,33 @@ func TestRecentBranchesFiltersRootsAndSortsMine(t *testing.T) {
 		if isRootBranch(b.Name, "main") {
 			t.Errorf("root branch %s must be excluded", b.Name)
 		}
+	}
+}
+
+// TestRecentBranchesExcludesCurrent проверяет, что текущая некорневая ветка
+// не попадает в список выбора.
+func TestRecentBranchesExcludesCurrent(t *testing.T) {
+	newRepo(t)
+
+	// Текущая некорневая ветка и ещё одна недавняя ветка.
+	gitRun(t, "switch", "-q", "-c", "feature/current")
+	gitRun(t, "branch", "feature/other", "main")
+
+	branches, err := listLocalBranches()
+	if err != nil {
+		t.Fatalf("listLocalBranches: %v", err)
+	}
+	recent := recentBranches(branches, "main", "feature/current", time.Now().AddDate(0, 0, -DefaultDays), 20)
+
+	var names []string
+	for _, b := range recent {
+		names = append(names, b.Name)
+		if b.Name == "feature/current" {
+			t.Errorf("current branch feature/current must be excluded")
+		}
+	}
+	if len(recent) != 1 || recent[0].Name != "feature/other" {
+		t.Errorf("recent branches = %v, want only feature/other", names)
 	}
 }
 
