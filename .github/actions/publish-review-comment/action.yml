@@ -11,6 +11,10 @@ inputs:
   log-file:
     description: Path to the review log file
     required: true
+  message:
+    description: Optional message used instead of the log content
+    required: false
+    default: ''
   repo:
     description: Repository in owner/name form
     required: true
@@ -33,9 +37,10 @@ runs:
         MARKER: ${{ inputs.marker }}
         TITLE: ${{ inputs.title }}
         LOG_FILE: ${{ inputs.log-file }}
+        MESSAGE: ${{ inputs.message }}
       run: |
         set -euo pipefail
-        if [ ! -f "$LOG_FILE" ]; then
+        if [ -z "$MESSAGE" ] && [ ! -f "$LOG_FILE" ]; then
           echo "Review log is missing, nothing to publish."
           exit 0
         fi
@@ -43,9 +48,13 @@ runs:
         COMMENT_FILE="$RUNNER_TEMP/review-comment.md"
         {
           echo "$MARKER"
-          echo "## $TITLE"
-          echo
-          cat "$LOG_FILE"
+          if [ -n "$MESSAGE" ]; then
+            echo "$MESSAGE"
+          else
+            echo "## $TITLE"
+            echo
+            cat "$LOG_FILE"
+          fi
         } > "$COMMENT_FILE"
 
         # GitHub ограничивает тело комментария 65536 символами.

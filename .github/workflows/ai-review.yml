@@ -80,6 +80,7 @@ jobs:
       # Команда завершается с кодом 1 при найденных проблемах, поэтому
       # job падает и блокирует merge.
       - name: Run static review
+        id: static-review
         shell: bash
         run: |
           set -o pipefail
@@ -97,16 +98,14 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Успешную статическую проверку не показываем в комментарии: она
-      # не несёт полезной информации. Комментарий нужен только при падении
-      # и только для PR (в push-событии PR нет).
       - name: Publish comment
-        if: failure() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request'
         uses: ./.github/actions/publish-review-comment
         with:
           marker: '<!-- static-review-comment -->'
           title: 'Static code review'
           log-file: ${{ runner.temp }}/static-review.log
+          message: "${{ steps.static-review.outcome == 'success' && 'Static code review: ok' || '' }}"
           repo: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
           token: ${{ github.token }}
