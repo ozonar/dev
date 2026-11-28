@@ -74,7 +74,7 @@ runs:
         jq -n --rawfile body "$COMMENT_FILE" '{body: $body}' > "$PAYLOAD_FILE"
 
         EXISTING_IDS="$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
-          --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains(env.MARKER))) | .id')"
+          | jq -r --arg marker "$MARKER" '.[] | select(.user.login == "github-actions[bot]" and (.body | contains($marker))) | .id')"
         EXISTING_ID="${EXISTING_IDS%%$'\n'*}"
 
         if [ -n "$EXISTING_ID" ]; then

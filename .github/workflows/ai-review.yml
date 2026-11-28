@@ -152,13 +152,15 @@ jobs:
 
       # Stdout содержит только текст ревью, служебный вывод идёт в stderr.
       # В лог для комментария пишем stdout, диагностику показываем в логе job.
+      # "|| status=$?" не даёт включённому в GitHub Actions -e прервать
+      # скрипт до вывода диагностики при ненулевом коде возврата.
       - name: Run AI review
         shell: bash
         run: |
+          status=0
           "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE \
             > "$RUNNER_TEMP/ai-review.log" \
-            2> "$RUNNER_TEMP/ai-review.console"
-          status=$?
+            2> "$RUNNER_TEMP/ai-review.console" || status=$?
           cat "$RUNNER_TEMP/ai-review.console" >&2
           exit $status
 
