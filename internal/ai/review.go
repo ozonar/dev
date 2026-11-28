@@ -33,7 +33,7 @@ func parseVerdict(review string) Verdict {
 	matches := verdictRe.FindAllStringSubmatch(review, -1)
 	if len(matches) == 0 {
 		return VerdictUnknown
-	}
+			
 	if strings.EqualFold(matches[len(matches)-1][1], "CRITICAL") {
 		return VerdictCritical
 	}
