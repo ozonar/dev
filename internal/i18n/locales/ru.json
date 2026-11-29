@@ -469,6 +469,7 @@
   "unparsable response: %w\nBody: %s": "Неразбираемый ответ: %w\nBody: %s",
   "API error: %s": "Ошибка API: %s",
   "empty response from API": "Пустой ответ от API",
+  "response is too short: %d characters, minimum is %d": "Ответ слишком короткий: %d символов, минимум — %d",
   "LLM returned unparsable response (attempt %d/3)": "LLM вернул неразбираемый ответ (попытка %d/3)",
   "LLM API error (attempt %d/3)": "Ошибка API LLM (попытка %d/3)",
   "LLM returned empty response (attempt %d/3)": "LLM вернул пустой ответ (попытка %d/3)",

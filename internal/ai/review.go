@@ -102,13 +102,17 @@ VERDICT: OK — если критических проблем нет.
 %s`, text)
 }
 
+// minReviewRunes — минимальная длина ответа ревью в символах.
+// Более короткий ответ считается отпиской модели, а не ревью.
+const minReviewRunes = 10
+
 // queryReviewText отправляет текстовый запрос к LLM через общий клиент
 // и возвращает ответ текстом. В отличие от queryLLM (который ждёт
 // JSON-массив команд), здесь принимается произвольный текстовый ответ.
 // Авторетрай на временные ошибки выполняет клиент.
 func queryReviewText(cfg *Config, history []HistoryEntry) (string, error) {
 	history = prepareHistoryForSend(history)
-	return NewClient(cfg).Chat(history, 0.2)
+	return NewClient(cfg).ChatMinLength(history, 0.2, minReviewRunes)
 }
 
 // renderMarkdown применяет базовое markdown-форматирование к строке:
@@ -201,7 +205,7 @@ func requestVerdict(cfg *Config, review string) (Verdict, string) {
 		{Role: "system", Content: verdictPrompt},
 		{Role: "user", Content: review},
 	}
-	answer, err := NewClient(cfg).Chat(history, 0)
+	answer, err := NewClient(cfg).ChatMinLength(history, 0, minReviewRunes)
 	if err != nil {
 		return VerdictUnknown, ""
 	}

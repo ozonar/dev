@@ -246,6 +246,55 @@ func TestRequestVerdict(t *testing.T) {
 	}
 }
 
+// TestRunCodeReview_RejectsTooShortAnswer проверяет, что короткий ответ модели
+// (отписка) считается сбоем ревью и после ретраев возвращает ошибку.
+func TestRunCodeReview_RejectsTooShortAnswer(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LLM_ENDPOINT", srv.URL)
+	t.Setenv("LLM_TOKEN", "test-token")
+	t.Setenv("LLM_MODEL", "test-model")
+
+	if _, err := RunCodeReview("код", "", "ru"); err == nil {
+		t.Fatal("RunCodeReview() must fail on a too short answer")
+	}
+	if calls != 3 {
+		t.Errorf("expected 3 attempts, got %d", calls)
+	}
+}
+
+// TestChat_AcceptsShortAnswer проверяет, что общий Chat не навязывает
+// минимальную длину: порог применяется только в ревью.
+func TestChat_AcceptsShortAnswer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &Config{Endpoint: srv.URL, Token: "test-token", Model: "test-model"}
+	got, err := NewClient(cfg).Chat([]HistoryEntry{{Role: "user", Content: "ping"}}, 0)
+	if err != nil {
+		t.Fatalf("Chat() error: %v", err)
+	}
+	if got != "OK" {
+		t.Errorf("Chat() = %q, want %q", got, "OK")
+	}
+}
+
 // TestParseVerdict проверяет разбор машиночитаемого вердикта из ответа модели.
 func TestParseVerdict(t *testing.T) {
 	tests := []struct {
