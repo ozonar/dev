@@ -93,7 +93,7 @@ func Run() error {
 		i18n.Red("Connection error: %v", err)
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	i18n.Green("Connection successful.")
 
@@ -154,11 +154,11 @@ func Run() error {
 			i18n.Cyan("=== Table structure: %s ===", tableName)
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, i18n.T("Field\tType\tNULL\tKey"))
+		_, _ = fmt.Fprintln(w, i18n.T("Field\tType\tNULL\tKey"))
 		for _, col := range columns {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", col.Name, col.Type, col.Nullable, col.Key)
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", col.Name, col.Type, col.Nullable, col.Key)
 		}
-		w.Flush()
+		_ = w.Flush()
 
 		// Ask to show recent values
 		fmt.Println()
@@ -240,7 +240,7 @@ func Run() error {
 		}
 		fmt.Println()
 		i18n.Printf("Press Enter to continue...")
-		bufio.NewReader(os.Stdin).ReadString('\n')
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 }
 
@@ -345,7 +345,7 @@ func listTables(db *sql.DB, dbType string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var tables []string
 	for rows.Next() {
@@ -426,7 +426,7 @@ func describeTable(db *sql.DB, dbType, tableName string) ([]ColumnInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var columns []ColumnInfo
 	for rows.Next() {
@@ -506,7 +506,7 @@ func getColumnNames(db *sql.DB, tableName string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var cols []string
 	for rows.Next() {
@@ -562,7 +562,7 @@ func getLastRows(db *sql.DB, dbType, tableName string, limit int) ([]map[string]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	cols, err := rows.Columns()
 	if err != nil {

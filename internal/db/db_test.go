@@ -3,6 +3,8 @@ package db
 import (
 	"net/url"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestSanitizePostgresDSN(t *testing.T) {
@@ -83,6 +85,30 @@ func TestSanitizePostgresDSN(t *testing.T) {
 			}
 			tc.check(t, got)
 		})
+	}
+}
+
+// TestSanitizedDSNHasNoForeignRuntimeParams проверяет, что после санитизации
+// pgx не передаёт чужие параметры в startup-сообщение серверу.
+func TestSanitizedDSNHasNoForeignRuntimeParams(t *testing.T) {
+	const raw = "postgresql://open_user:secret@127.0.0.1:5432/ozonar?serverVersion=16&charset=utf8"
+
+	sanitized, err := sanitizePostgresDSN(raw)
+	if err != nil {
+		t.Fatalf("неожиданная ошибка: %v", err)
+	}
+
+	cfg, err := pgx.ParseConfig(sanitized)
+	if err != nil {
+		t.Fatalf("pgx не смог разобрать DSN %q: %v", sanitized, err)
+	}
+	for _, name := range postgresURLForeignParams {
+		if _, ok := cfg.RuntimeParams[name]; ok {
+			t.Errorf("параметр %q попал в RuntimeParams", name)
+		}
+	}
+	if cfg.User != "open_user" || cfg.Database != "ozonar" {
+		t.Errorf("искажены пользователь или база: user=%q database=%q", cfg.User, cfg.Database)
 	}
 }
 
