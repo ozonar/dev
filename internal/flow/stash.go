@@ -52,7 +52,7 @@ func worktreeDirty() (bool, error) {
 	return out != "", nil
 }
 
-// pushStash сохраняет все незакоммиченные изменения под меткой целевой ветки.
+// pushStash сохраняет все незакоммиченные изменения под меткой ветки target.
 // Если сохранять нечего, возвращает ok=false. Только что созданный стэш
 // всегда находится под ссылкой stash@{0}.
 func pushStash(target, source string) (stashEntry, bool, error) {
@@ -116,6 +116,18 @@ func applyStash(e stashEntry) error {
 	if err := gitStream("stash", "drop", e.Ref); err != nil {
 		return fmt.Errorf("%s", i18n.T("stash %s applied but not removed", e.Ref))
 	}
+	return nil
+}
+
+// applyStashKeep применяет стэш, но оставляет его в списке. Нужен для copy:
+// изменения появляются в новой ветке, а при возврате в исходную ветку стэш
+// разворачивается повторно.
+func applyStashKeep(e stashEntry) error {
+	i18n.Cyan("Applying stashed changes...")
+	if err := gitStream("stash", "apply", e.Ref); err != nil {
+		return fmt.Errorf("%s", i18n.T("could not apply stash %s; it is kept", e.Ref))
+	}
+	i18n.Green("Stashed changes applied; the stash is kept for branch %s.", e.Ref)
 	return nil
 }
 
