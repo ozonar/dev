@@ -178,28 +178,32 @@ func RunCodeReview(text, instruction, lang string) (Verdict, error) {
 		return VerdictUnknown, err
 	}
 
-	i18n.GreenErr("=== AI Code Review ===")
-	fmt.Println(renderMarkdown(review))
-
 	verdict := parseVerdict(review)
 	if verdict == VerdictUnknown {
-		verdict = requestVerdict(cfg, review)
+		var answer string
+		verdict, answer = requestVerdict(cfg, review)
+		if answer != "" {
+			review = strings.TrimRight(review, "\n") + "\n\n" + answer
+		}
 	}
+
+	i18n.GreenErr("=== AI Code Review ===")
+	fmt.Println(renderMarkdown(review))
 	printVerdict(verdict)
 	return verdict, nil
 }
 
 // requestVerdict просит модель вынести вердикт по готовому ревью, не отправляя
-// код повторно. Возвращает VerdictUnknown, если запрос не удался или модель
-// снова не сообщила вердикт.
-func requestVerdict(cfg *Config, review string) Verdict {
+// код повторно. Возвращает разобранный вердикт и текст ответа модели;
+// при ошибке запроса вердикт — VerdictUnknown, ответ — пустая строка.
+func requestVerdict(cfg *Config, review string) (Verdict, string) {
 	history := []HistoryEntry{
 		{Role: "system", Content: verdictPrompt},
 		{Role: "user", Content: review},
 	}
 	answer, err := NewClient(cfg).Chat(history, 0)
 	if err != nil {
-		return VerdictUnknown
+		return VerdictUnknown, ""
 	}
-	return parseVerdict(answer)
+	return parseVerdict(answer), answer
 }

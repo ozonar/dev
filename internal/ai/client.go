@@ -43,8 +43,8 @@ func NewClient(cfg *Config) *Client {
 }
 
 // Chat отправляет историю сообщений и возвращает текстовый ответ модели.
-// Временные сбои (ошибка curl, непарсируемый ответ, API-ошибка, пустой ответ)
-// обрабатываются авторетраем — до 3 попыток.
+// Временные сбои (ошибка curl, непарсируемый ответ, API-ошибка, пустой
+// или подозрительно короткий ответ) обрабатываются авторетраем — до 3 попыток.
 func (c *Client) Chat(history []HistoryEntry, temperature float64) (string, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -102,7 +102,13 @@ func (c *Client) Chat(history []HistoryEntry, temperature float64) (string, erro
 			continue
 		}
 
-		return strings.TrimSpace(resp.Choices[0].Message.Content), nil
+		content := strings.TrimSpace(resp.Choices[0].Message.Content)
+		if len(content) < 10 {
+			lastErr = errors.New(i18n.T("empty response from API"))
+			i18n.Red("LLM returned empty response (attempt %d/3)", attempt+1)
+			continue
+		}
+		return content, nil
 	}
 
 	return "", fmt.Errorf(i18n.T("LLM request failed after 3 attempts: %w"), lastErr)

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -183,12 +184,35 @@ func TestRunCodeReview_RequestsVerdictWithoutCode(t *testing.T) {
 	t.Setenv("LLM_TOKEN", "test-token")
 	t.Setenv("LLM_MODEL", "test-model")
 
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe() error: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+
+	oldStdout := os.Stdout
+	t.Cleanup(func() { os.Stdout = oldStdout })
+	os.Stdout = w
 	verdict, err := RunCodeReview(codeMarker, "", "ru")
+	os.Stdout = oldStdout
+	if closeErr := w.Close(); closeErr != nil {
+		t.Fatalf("close pipe: %v", closeErr)
+	}
+	out, readErr := io.ReadAll(r)
+	if readErr != nil {
+		t.Fatalf("read pipe: %v", readErr)
+	}
 	if err != nil {
 		t.Fatalf("RunCodeReview() error: %v", err)
 	}
 	if verdict != VerdictOK {
 		t.Errorf("verdict = %v, want OK", verdict)
+	}
+	if !strings.Contains(string(out), "Ревью без вердикта") {
+		t.Errorf("review text should be printed, got: %q", string(out))
+	}
+	if !strings.Contains(string(out), "VERDICT: OK") {
+		t.Errorf("verdict answer should be appended to the review, got: %q", string(out))
 	}
 	if calls != 2 {
 		t.Fatalf("expected 2 requests, got %d", calls)
@@ -213,8 +237,12 @@ func TestRequestVerdict(t *testing.T) {
 	defer srv.Close()
 
 	cfg := &Config{Endpoint: srv.URL, Token: "test-token", Model: "test-model"}
-	if got := requestVerdict(cfg, "Найден баг"); got != VerdictCritical {
-		t.Errorf("requestVerdict() = %v, want CRITICAL", got)
+	verdict, answer := requestVerdict(cfg, "Найден баг")
+	if verdict != VerdictCritical {
+		t.Errorf("requestVerdict() verdict = %v, want CRITICAL", verdict)
+	}
+	if !strings.Contains(answer, "VERDICT: CRITICAL") {
+		t.Errorf("requestVerdict() answer = %q, want the model reply", answer)
 	}
 }
 
