@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -84,7 +85,7 @@ func Run() error {
 	}
 
 	selectedDB := databases[selectedIndex]
-	i18n.Green("Connecting to %s...", selectedDB.URL)
+	i18n.Green("Connecting to %s...", maskURL(selectedDB.URL))
 
 	// Connection
 	db, err := connectDB(selectedDB)
@@ -243,6 +244,49 @@ func Run() error {
 	}
 }
 
+// postgresURLForeignParams перечисляет параметры URL, которые добавляют
+// ORM-фреймворки (Doctrine, Symfony) и которые не являются параметрами libpq/pgx.
+// PostgreSQL получает их в startup-сообщении как неизвестные GUC и отклоняет подключение.
+var postgresURLForeignParams = []string{
+	"serverVersion",
+	"charset",
+	"driver",
+	"unix_socket",
+}
+
+// sanitizePostgresDSN удаляет из строки подключения параметры, не поддерживаемые pgx.
+func sanitizePostgresDSN(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid PostgreSQL URL: %w", err)
+	}
+	query := u.Query()
+	changed := false
+	for _, name := range postgresURLForeignParams {
+		if query.Has(name) {
+			query.Del(name)
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, nil
+	}
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
+// maskURL скрывает пароль в строке подключения для безопасного вывода.
+func maskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	if _, hasPassword := u.User.Password(); !hasPassword {
+		return raw
+	}
+	return u.Redacted()
+}
+
 // connectDB connects to a database based on DatabaseInfo
 func connectDB(dbInfo detector.DatabaseInfo) (*sql.DB, error) {
 	var driver string
@@ -251,7 +295,11 @@ func connectDB(dbInfo detector.DatabaseInfo) (*sql.DB, error) {
 	switch dbInfo.Type {
 	case "postgresql":
 		driver = "pgx"
-		dsn = dbInfo.URL
+		sanitized, err := sanitizePostgresDSN(dbInfo.URL)
+		if err != nil {
+			return nil, err
+		}
+		dsn = sanitized
 	case "mysql":
 		driver = "mysql"
 		// Convert URL to MySQL DSN (user:pass@tcp(host:port)/dbname)
