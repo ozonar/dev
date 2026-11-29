@@ -1058,6 +1058,19 @@ until the context budget is reached:
 }
 
 func init() {
+	rootCmd.PersistentFlags().String("lang", "", "Interface language (en|ru; default: INTERFACE_LANG or environment)")
+	rootCmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		value, _ := cmd.Flags().GetString("lang")
+		if value == "" {
+			return nil
+		}
+		lang, err := i18n.Parse(value)
+		if err != nil {
+			return err
+		}
+		i18n.SetLang(lang)
+		return nil
+	}
 	recipeCmd.Flags().BoolVarP(&recipeForce, "force", "f", false, "Force refresh the recipe index and recipe from the repository")
 	// PersistentFlags — подкоманды fix/ai наследуют эти флаги.
 	checkCmd.PersistentFlags().BoolVar(&checkAll, "all", false, "Check all code")
@@ -1094,6 +1107,7 @@ func runCheck(opts check.Options) {
 // Любой непройденный исход завершает процесс с кодом 1, чтобы CI падал.
 func runCheckAI(text string) {
 	cwd, _ := os.Getwd()
+
 	opts := check.Options{Expand: checkExpand}
 	if err := applyCheckScopeFlags(&opts); err != nil {
 		i18n.RedErr("Error: %v", err)
@@ -1247,9 +1261,6 @@ func main() {
 		runRoot(args)
 	}
 
-	// Язык интерфейса определяется один раз до локализации справки: иначе
-	// --help использует язык окружения, а рабочие сообщения — язык из конфига
-	// (ключ INTERFACE_LANG в main.conf); при его отсутствии — из окружения.
 	i18n.SetLang(ai.LanguageFromConfig())
 
 	// Локализуем текст справки для всего дерева команд.

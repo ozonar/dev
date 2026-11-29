@@ -107,6 +107,19 @@ func normalize(code string) string {
 	return lower
 }
 
+// Parse проверяет код языка, заданный явно (например, флагом --lang).
+// Допустимы только коды доступных локалей (en, ru).
+func Parse(code string) (string, error) {
+	lower := strings.ToLower(strings.TrimSpace(code))
+	mu.RLock()
+	_, ok := catalogs[lower]
+	mu.RUnlock()
+	if !ok {
+		return "", fmt.Errorf(T("unsupported language %q"), code)
+	}
+	return lower, nil
+}
+
 // detectLang определяет язык из переменных окружения в порядке приоритета:
 // LC_ALL > LC_MESSAGES > LANG. По умолчанию — английский.
 func detectLang() string {
@@ -188,14 +201,18 @@ func lookup(msgid string) string {
 	return s
 }
 
-// lookupOK возвращает перевод и признак его наличия.
+// lookupOK возвращает перевод на активный язык и признак его наличия.
 func lookupOK(msgid string) (string, bool) {
-	l := Current()
-	if l == "en" {
+	return lookupLangOK(Current(), msgid)
+}
+
+// lookupLangOK возвращает перевод msgid на язык lang и признак его наличия.
+func lookupLangOK(lang, msgid string) (string, bool) {
+	if lang == "en" {
 		return msgid, false
 	}
 	mu.RLock()
-	c, ok := catalogs[l]
+	c, ok := catalogs[lang]
 	mu.RUnlock()
 	if !ok {
 		return msgid, false

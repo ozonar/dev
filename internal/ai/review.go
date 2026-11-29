@@ -53,6 +53,18 @@ func printVerdict(v Verdict) {
 	}
 }
 
+// verdictPrompt — системный промпт для повторного запроса вердикта
+// по готовому ревью; сам код при этом не отправляется.
+const verdictPrompt = `Тебе передан готовый текст код-ревью. Не переписывай и не дополняй его.
+Определи вердикт по правилам:
+- VERDICT: CRITICAL — если в ревью есть хотя бы одна критическая проблема: runtime-баг, утечка ресурсов, уязвимость, потеря данных, неверная бизнес-логика;
+- VERDICT: OK — если критических проблем нет.
+
+Ответь ровно одной строкой без пояснений:
+VERDICT: CRITICAL
+или
+VERDICT: OK`
+
 // buildReviewPrompt формирует системный промпт для код-ревью.
 // Просит LLM не выдумывать проблем, которых нет, и фокусироваться
 // на реально критических местах.
@@ -69,6 +81,8 @@ func buildReviewPrompt(text string) string {
 КОНТЕКСТ НЕПОЛНЫЙ: передан diff или фрагменты, а не весь проект.
 - Отсутствие определения символа в тексте НЕ значит, что он не определён.
 - Не сообщай об «undefined», если это следует только из отсутствия кода.
+- В diff видны только изменённые строки. Отсутствие импорта, функции, поля или типа в diff НЕ является ошибкой компиляции.
+- ЗАПРЕЩЕНО сообщать о missing import, undefined symbol, «код не соберётся» или «не компилируется», если это нельзя подтвердить по предоставленному тексту. Сборка проверяется отдельно и не входит в эту задачу.
 
 Формат ответа (простым текстом, без JSON):
 1. **Критические проблемы** — только то, что реально ломает работу: runtime-баг, утечка ресурсов, уязвимость, потеря данных, неверная бизнес-логика. Если раздел пуст — напиши 'не обнаружено'.
@@ -90,13 +104,17 @@ VERDICT: OK — если критических проблем нет.
 %s`, text)
 }
 
+// minReviewRunes — минимальная длина ответа ревью в символах.
+// Более короткий ответ считается отпиской модели, а не ревью.
+const minReviewRunes = 10
+
 // queryReviewText отправляет текстовый запрос к LLM через общий клиент
 // и возвращает ответ текстом. В отличие от queryLLM (который ждёт
 // JSON-массив команд), здесь принимается произвольный текстовый ответ.
 // Авторетрай на временные ошибки выполняет клиент.
 func queryReviewText(cfg *Config, history []HistoryEntry) (string, error) {
 	history = prepareHistoryForSend(history)
-	return NewClient(cfg).Chat(history, 0.2)
+	return NewClient(cfg).ChatMinLength(history, 0.2, minReviewRunes)
 }
 
 // renderMarkdown применяет базовое markdown-форматирование к строке:
@@ -152,8 +170,12 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 
 	history := []HistoryEntry{
 		{Role: "system", Content: buildReviewPrompt(text)},
-		{Role: "user", Content: "Проведи код-ревью предоставленного кода."},
-		{Role: "user", Content: strings.TrimSpace(instruction)},
+		{Role: "system", Content: i18n.T("Answer in English ONLY")},
+		{Role: "system", Content: i18n.T("Review the provided code.")},
+	}
+
+	if instr := strings.TrimSpace(instruction); instr != "" {
+		history = append(history, HistoryEntry{Role: "user", Content: instr})
 	}
 
 	i18n.CyanErr("Sending code to LLM for review...")
@@ -162,10 +184,32 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 		return VerdictUnknown, err
 	}
 
+	verdict := parseVerdict(review)
+	if verdict == VerdictUnknown {
+		var answer string
+		verdict, answer = requestVerdict(cfg, review)
+		if answer != "" {
+			review = strings.TrimRight(review, "\n") + "\n\n" + answer
+		}
+	}
+
 	i18n.GreenErr("=== AI Code Review ===")
 	fmt.Println(renderMarkdown(review))
-
-	verdict := parseVerdict(review)
 	printVerdict(verdict)
 	return verdict, nil
+}
+
+// requestVerdict просит модель вынести вердикт по готовому ревью, не отправляя
+// код повторно. Возвращает разобранный вердикт и текст ответа модели;
+// при ошибке запроса вердикт — VerdictUnknown, ответ — пустая строка.
+func requestVerdict(cfg *Config, review string) (Verdict, string) {
+	history := []HistoryEntry{
+		{Role: "system", Content: verdictPrompt},
+		{Role: "user", Content: review},
+	}
+	answer, err := NewClient(cfg).ChatMinLength(history, 0, minReviewRunes)
+	if err != nil {
+		return VerdictUnknown, ""
+	}
+	return parseVerdict(answer), answer
 }

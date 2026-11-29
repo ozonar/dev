@@ -67,6 +67,7 @@ func RunAI(info *detector.ProjectInfo, text string) error {
 
 	history := []HistoryEntry{
 		{Role: "system", Content: buildSystemPrompt(contextInfo)},
+		{Role: "system", Content: i18n.T("Answer in English ONLY")},
 		{Role: "user", Content: text},
 	}
 

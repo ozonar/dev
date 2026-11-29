@@ -469,6 +469,7 @@
   "unparsable response: %w\nBody: %s": "Неразбираемый ответ: %w\nBody: %s",
   "API error: %s": "Ошибка API: %s",
   "empty response from API": "Пустой ответ от API",
+  "response is too short: %d characters, minimum is %d": "Ответ слишком короткий: %d символов, минимум — %d",
   "LLM returned unparsable response (attempt %d/3)": "LLM вернул неразбираемый ответ (попытка %d/3)",
   "LLM API error (attempt %d/3)": "Ошибка API LLM (попытка %d/3)",
   "LLM returned empty response (attempt %d/3)": "LLM вернул пустой ответ (попытка %d/3)",
@@ -490,6 +491,9 @@
   "config required": "Требуется конфигурация",
   "Sending code to LLM for review...": "Отправка кода в LLM для ревью...",
   "=== AI Code Review ===": "=== AI-ревью кода ===",
+  "Review the provided code.": "Проведи код-ревью предоставленного кода.",
+  "Answer in English ONLY": "Ответь ТОЛЬКО на русском",
+  "unsupported language %q": "Неподдерживаемый язык %q",
 
   "=== internal/db ===": "",
   "Project analysis error: %v": "Ошибка анализа проекта: %v",
@@ -604,7 +608,7 @@
   "Send a request to an AI model (OpenAI-compatible API) to generate\na list of terminal commands based on your description.\n\nThe AI analyzes the current project context and suggests commands.\nYou can then choose to execute them one by one or refine the request.\n\nConfiguration is stored in ~/dev-command/main.conf (user config)\nor /etc/dev-command/main.conf (system fallback).\nUse 'dev self-config' to set up your API endpoint, token, and model.": "Отправка запроса к AI-модели (OpenAI-совместимый API) для генерации\nсписка терминальных команд по вашему описанию.\n\nAI анализирует контекст текущего проекта и предлагает команды.\nВы можете выполнять их по одной или уточнять запрос.\n\nКонфигурация хранится в ~/dev-command/main.conf (пользовательский конфиг)\nили /etc/dev-command/main.conf (системный fallback).\nИспользуйте 'dev self-config' для настройки API-эндпоинта, токена и модели.",
   "Run static code analysis on the current project using linters\nappropriate for the detected language and framework.\n\nBy default the analysis runs in dry-run mode (issues are only reported).\nUse 'dev review fix' to automatically fix fixable issues.\n\nAvailable non-interactive flags to choose the scope:\n\t dev review --all\n\t dev review --commit=3\n\t dev review --branch=master\n\t dev review --code": "Статический анализ кода текущего проекта линтерами,\nподходящими для определённого языка и фреймворка.\n\nПо умолчанию анализ работает в режиме dry-run (проблемы только показываются).\nИспользуйте 'dev review fix' для автоматического исправления проблем.\n\nДоступные неинтерактивные флаги выбора объёма:\n\t dev review --all\n\t dev review --commit=3\n\t dev review --branch=master\n\t dev review --code",
   "Run static code analysis and automatically fix issues\nwhere the tooling supports it.": "Запуск статического анализа кода и автоматическое исправление проблем\nтам, где инструменты это поддерживают.",
-  "Send the changed code to a neural network for an AI code review.\n\nThe command collects the changed files (git diff), asks what to send,\nand requests the AI to find real, critical problems without inventing\nissues that do not exist. The AI response is then printed.\n\nYou can pass an optional instruction, for example:\n\t dev review ai Проверь на уязвимости нулевого дня\n\nUse the same scope flags as 'dev review':\n\t dev review ai --all\n\t dev review ai --commit=3\n\t dev review ai --branch=master": "Отправка изменённого кода нейросети для AI-ревью кода.\n\nКоманда собирает изменённые файлы (git diff), спрашивает, что отправить,\nи просит AI найти реальные критические проблемы, не выдумывая\nнесуществующих. Ответ AI затем выводится.\n\nМожно передать дополнительную инструкцию, например:\n\t dev review ai Проверь на уязвимости нулевого дня\n\nИспользуйте те же флаги объёма, что и 'dev review':\n\t dev review ai --all\n\t dev review ai --commit=3\n\t dev review ai --branch=master",
+  "Send the changed code to a neural network for an AI code review.\n\nThe command collects the changed files (git diff), asks what to send,\nand requests the AI to find real, critical problems without inventing\nissues that do not exist. The AI response is then printed.\n\nYou can pass an optional instruction, for example:\n\t dev review ai Проверь на уязвимости нулевого дня\n\nUse the same scope flags as 'dev review':\n\t dev review ai --all\n\t dev review ai --commit=3\n\t dev review ai --branch=master\n\nUse --expand to add whole functions around the changed lines\nuntil the context budget is reached:\n\t dev review ai --expand": "Отправка изменённого кода нейросети для AI-ревью кода.\n\nКоманда собирает изменённые файлы (git diff), спрашивает, что отправить,\nи просит AI найти реальные критические проблемы, не выдумывая\nнесуществующих. Ответ AI затем выводится.\n\nМожно передать дополнительную инструкцию, например:\n\t dev review ai Проверь на уязвимости нулевого дня\n\nИспользуйте те же флаги объёма, что и 'dev review':\n\t dev review ai --all\n\t dev review ai --commit=3\n\t dev review ai --branch=master\n\nИспользуйте --expand, чтобы добавить целые функции вокруг изменённых строк\nдо исчерпания бюджета контекста:\n\t dev review ai --expand",
 
   "=== internal/flow ===": "",
   "detached HEAD: switch to a branch first": "detached HEAD: сначала переключитесь на ветку",

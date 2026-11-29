@@ -24,42 +24,28 @@ const (
 	MaxReviewTotalChars = 100000
 )
 
-// prepareHistoryForSend подготавливает историю диалога к отправке в LLM:
-//  1. Каждое сообщение (кроме system) обрезается до MaxMessageLines последних
-//     строк, чтобы одно сообщение не раздувало контекст.
-//  2. Если суммарный объём превышает MaxRequestChars символов, отбрасываются
-//     самые старые не-system сообщения. Первое (system) и последнее (актуальный
-//     запрос) сообщения сохраняются всегда, поэтому порядок диалога не ломается.
+// prepareHistoryForSend укладывает историю в MaxRequestChars символов:
+// отбрасывает самые старые не-system сообщения. Первое (system) и последнее
+// (актуальный запрос) сообщения сохраняются всегда, поэтому порядок диалога
+// не ломается. Построчно сообщения не обрезаются: обрезка вывода команд
+// выполняется при добавлении в историю, а ревью передаёт код целиком.
 //
-// Исходный срез не модифицируется — возвращается новая история.
+// Возвращается либо исходный срез, либо новая история без старых сообщений.
 func prepareHistoryForSend(history []HistoryEntry) []HistoryEntry {
 	if len(history) == 0 {
 		return history
 	}
 
-	// Шаг 1: обрезаем каждое сообщение до MaxMessageLines строк.
-	trimmed := make([]HistoryEntry, len(history))
-	for i, entry := range history {
-		if i == 0 {
-			trimmed[i] = entry
-			continue
-		}
-		trimmed[i] = HistoryEntry{Role: entry.Role, Content: truncateOutput(entry.Content, MaxMessageLines)}
-	}
-
-	// Шаг 2: суммарный размер в пределах лимита — отправляем как есть.
 	total := 0
-	for _, entry := range trimmed {
+	for _, entry := range history {
 		total += len(entry.Content)
 	}
 	if total <= MaxRequestChars {
-		return trimmed
+		return history
 	}
 
-	// Шаг 3: лимит превышен. Гарантированно сохраняем system и последнее
-	// сообщение, из остальных оставляем самые свежие, пока они влезают в бюджет.
-	first := trimmed[0]
-	last := trimmed[len(trimmed)-1]
+	first := history[0]
+	last := history[len(history)-1]
 
 	// Если system-сообщение само превышает лимит — обрезаем его, сохраняя
 	// начало, где находятся инструкции.
@@ -79,12 +65,12 @@ func prepareHistoryForSend(history []HistoryEntry) []HistoryEntry {
 	budget -= len(last.Content)
 
 	var middle []HistoryEntry
-	for i := len(trimmed) - 2; i >= 1; i-- {
-		if len(trimmed[i].Content) > budget {
+	for i := len(history) - 2; i >= 1; i-- {
+		if len(history[i].Content) > budget {
 			continue
 		}
-		middle = append([]HistoryEntry{trimmed[i]}, middle...)
-		budget -= len(trimmed[i].Content)
+		middle = append([]HistoryEntry{history[i]}, middle...)
+		budget -= len(history[i].Content)
 	}
 
 	result := make([]HistoryEntry, 0, len(middle)+2)

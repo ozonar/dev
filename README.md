@@ -25,6 +25,9 @@ A command-line tool to assist with development tasks: run and build projects, st
   - Runs by default in **dry-run** mode; output is streamed to the console
   - Subcommands: `dev review fix` (auto-fix issues), `dev review ai` (AI code review)
   - Non-interactive flags: `--all`, `--commit=N`, `--branch=NAME`, `--code`
+  - `dev review ai` also accepts `--expand` (add whole functions around the changes)
+  - Global flag: `--lang=en|ru` sets the interface and review language
+    (overrides `INTERFACE_LANG` and the environment)
 
 - **`dev ai <text>`** – Send a request to an AI model (OpenAI-compatible API) to generate and execute terminal commands:
   - AI analyzes the current project context and suggests commands
@@ -184,6 +187,7 @@ dev review              # run static code analysis (dry-run)
 dev review fix          # run analysis and auto-fix issues
 dev review ai           # AI code review of the changed code
 dev review ai --branch=main  # AI review of the diff with main (CI)
+dev --lang=ru review ai      # interface and AI review in Russian
 dev ai "install npm"    # ask AI to generate commands
 dev db                  # interactive database explorer
 dev logs                # show logs

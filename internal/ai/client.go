@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"unicode/utf8"
 
 	"dev/internal/i18n"
 )
@@ -46,6 +47,17 @@ func NewClient(cfg *Config) *Client {
 // Временные сбои (ошибка curl, непарсируемый ответ, API-ошибка, пустой ответ)
 // обрабатываются авторетраем — до 3 попыток.
 func (c *Client) Chat(history []HistoryEntry, temperature float64) (string, error) {
+	return c.chat(history, temperature, 0)
+}
+
+// ChatMinLength — как Chat, но ответ короче minRunes символов считается сбоем
+// и повторяется. Длина задаётся в символах (рунах), чтобы порог одинаково
+// работал для всех языков.
+func (c *Client) ChatMinLength(history []HistoryEntry, temperature float64, minRunes int) (string, error) {
+	return c.chat(history, temperature, minRunes)
+}
+
+func (c *Client) chat(history []HistoryEntry, temperature float64, minRunes int) (string, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		messages := make([]chatMessage, len(history))
@@ -102,7 +114,18 @@ func (c *Client) Chat(history []HistoryEntry, temperature float64) (string, erro
 			continue
 		}
 
-		return strings.TrimSpace(resp.Choices[0].Message.Content), nil
+		content := strings.TrimSpace(resp.Choices[0].Message.Content)
+		if content == "" {
+			lastErr = errors.New(i18n.T("empty response from API"))
+			i18n.Red("LLM returned empty response (attempt %d/3)", attempt+1)
+			continue
+		}
+		if n := utf8.RuneCountInString(content); n < minRunes {
+			lastErr = fmt.Errorf(i18n.T("response is too short: %d characters, minimum is %d"), n, minRunes)
+			i18n.Red("LLM returned a too short response (attempt %d/3)", attempt+1)
+			continue
+		}
+		return content, nil
 	}
 
 	return "", fmt.Errorf(i18n.T("LLM request failed after 3 attempts: %w"), lastErr)
