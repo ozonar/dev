@@ -26,6 +26,9 @@ func TestBuildReviewPrompt_Rules(t *testing.T) {
 	if !strings.Contains(prompt, "Признаки нейрослопа") {
 		t.Errorf("prompt should contain the neuroslop category")
 	}
+	if !strings.Contains(prompt, "missing import") {
+		t.Errorf("prompt should forbid compile-error conclusions from a diff")
+	}
 	if !strings.Contains(prompt, "два разных подхода для одних и тех же действий") {
 		t.Errorf("prompt should describe duplicated approaches as neuroslop")
 	}
