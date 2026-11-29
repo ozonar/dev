@@ -3,6 +3,7 @@
 package flow
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,6 +39,20 @@ func gitCapture(args ...string) (string, error) {
 		return "", &gitError{args: args, output: strings.TrimSpace(string(out)), err: err}
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// gitCaptureAllowExit1 выполняет git и считает код возврата 1 допустимым:
+func gitCaptureAllowExit1(args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return strings.TrimSpace(string(out)), nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return strings.TrimSpace(string(out)), nil
+	}
+	return "", &gitError{args: args, output: strings.TrimSpace(string(out)), err: err}
 }
 
 // gitStream выполняет git, направляя его вывод прямо в терминал.

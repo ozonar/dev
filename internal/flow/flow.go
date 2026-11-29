@@ -135,7 +135,7 @@ func Run(opts Options) error {
 		return switchTracking(cur, target, remote)
 	}
 
-	base, err := chooseBase(opts, def, interactive, true)
+	base, err := chooseBase(opts, def, cur, interactive, true)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func transferWork(opts CopyOptions, copyMode bool) (copyResult, error) {
 		return copyResult{}, fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
 	}
 
-	base, err := chooseBase(opts.Options, def, interactive, false)
+	base, err := chooseBase(opts.Options, def, cur, interactive, false)
 	if err != nil {
 		return copyResult{}, err
 	}
@@ -280,7 +280,7 @@ func printRecent(recent []branch, days int) {
 
 // chooseBase выбирает базовую ветку для новой ветки. Неинтерактивный режим
 // использует --from либо значение по умолчанию без вопросов.
-func chooseBase(opts Options, def string, interactive, preferDevelop bool) (string, error) {
+func chooseBase(opts Options, def, cur string, interactive, preferDevelop bool) (string, error) {
 	names, err := allBranchNames()
 	if err != nil {
 		return "", err
@@ -300,14 +300,32 @@ func chooseBase(opts Options, def string, interactive, preferDevelop bool) (stri
 		return defBase, nil
 	}
 
+	if _, err := gitCapture("remote", "get-url", "origin"); err == nil {
+		if err := gitStream("fetch", "origin"); err != nil {
+			i18n.Yellow("Could not fetch origin: %v", err)
+		}
+	}
+
 	fmt.Println()
 	i18n.Printf("Select base branch:\n")
 	for i, name := range candidates {
-		marker := ""
-		if name == defBase {
-			marker = "  " + i18n.T("(default)")
+		ref := baseRefFor(name)
+		label := fmt.Sprintf("  %d) %s", i+1, ref)
+		conflicts := false
+		if info, err := predictConflicts(ref); err == nil && info.Count > 0 {
+			conflicts = true
 		}
-		fmt.Printf("  %d) %s%s\n", i+1, name, marker)
+		reason := relationText(cur, ref)
+		switch {
+		case conflicts && reason != "":
+			i18n.Red("%s  %s", label, i18n.T("(conflicts: %s)", reason))
+		case conflicts:
+			i18n.Red("%s  %s", label, i18n.T("(conflicts expected)"))
+		case reason != "":
+			fmt.Printf("%s  (%s)\n", label, reason)
+		default:
+			fmt.Println(label)
+		}
 	}
 	input := promptLine(opts.In, "Base branch [%s]: ", defBase)
 	if input == "" {
@@ -418,12 +436,9 @@ func switchTracking(cur, target, remote string) error {
 
 // createBranch создаёт ветку от обновлённой базы и переносит в неё стэш.
 func createBranch(cur, target, base string) error {
-	baseRef, warn := refreshBase(base)
-	if baseRef == "" {
-		return fmt.Errorf("%s: %w", i18n.T("base branch %q not found", base), warn)
-	}
-	if warn != nil {
-		i18n.Yellow("Could not fetch %s from origin, using local branch: %v", base, warn)
+	baseRef, err := refreshBase(base)
+	if err != nil {
+		return err
 	}
 	stash, stashed, err := pushStash(target, cur)
 	if err != nil {
@@ -437,7 +452,7 @@ func createBranch(cur, target, base string) error {
 		}
 		return fmt.Errorf("%s: %w", i18n.T("could not create branch %s", target), err)
 	}
-	i18n.Green("Created branch %s from %s.", target, base)
+	i18n.Green("Created branch %s from %s.", target, baseRef)
 	if stashed {
 		restoreEntry(stash)
 	}
@@ -448,12 +463,9 @@ func createBranch(cur, target, base string) error {
 // Стэши создаются в исходной ветке до переключения: в режиме copy — для
 // исходной и новой ветки, в режиме move — только для исходной.
 func copyToBranch(cur, target, base string, changes CopyChanges, copyMode bool) (string, []string, error) {
-	baseRef, warn := refreshBase(base)
-	if baseRef == "" {
-		return "", nil, fmt.Errorf("%s: %w", i18n.T("base branch %q not found", base), warn)
-	}
-	if warn != nil {
-		i18n.Yellow("Could not fetch %s from origin, using local branch: %v", base, warn)
+	baseRef, err := refreshBase(base)
+	if err != nil {
+		return "", nil, err
 	}
 
 	// Коммиты нужны и для переноса, и для проверки безопасности удаления
@@ -489,7 +501,7 @@ func copyToBranch(cur, target, base string, changes CopyChanges, copyMode bool) 
 		}
 		return "", nil, fmt.Errorf("%s: %w", i18n.T("could not create branch %s", target), err)
 	}
-	i18n.Green("Created branch %s from %s.", target, base)
+	i18n.Green("Created branch %s from %s.", target, baseRef)
 
 	if changes == CopyAll {
 		for _, sha := range commits {
@@ -575,25 +587,38 @@ func deleteBranch(name string) error {
 	return nil
 }
 
-// refreshBase возвращает ссылку для ветвления. Если ветка есть на origin,
-// она обновляется через fetch. При недоступном origin используется локальная
-// ветка, чтобы не ветвиться от устаревшей origin-ссылки; если локальной нет,
-// возвращается пустая ссылка и операция прерывается. Второй результат — ошибка
-// обновления, при которой работа может продолжаться от локальной ветки.
+// refreshBase возвращает ссылку для ветвления и явно сообщает, от чего
+// создаётся ветка. Если ветка есть на origin, она обновляется через fetch
+// и используется origin/<base>; при недоступном origin берётся локальная.
 func refreshBase(base string) (string, error) {
 	if remote, ok := remoteBranchRef(base); ok {
 		if err := gitStream("fetch", "origin", base); err != nil {
-			if localBranchExists(base) {
-				return base, err
+			if !localBranchExists(base) {
+				return "", err
 			}
-			return "", err
+			i18n.Yellow("Could not fetch %s from origin, using local branch: %v", base, err)
+			return announceBase(base), nil
 		}
-		return remote, nil
+		return announceBase(remote), nil
 	}
 	if localBranchExists(base) {
-		return base, nil
+		return announceBase(base), nil
 	}
 	return "", fmt.Errorf("%s", i18n.T("base branch %q not found", base))
+}
+
+// baseRefFor возвращает ссылку, от которой будет создана ветка.
+func baseRefFor(name string) string {
+	if ref, ok := remoteBranchRef(name); ok {
+		return ref
+	}
+	return name
+}
+
+// announceBase печатает выбранную ссылку, чтобы выбор не был скрытым.
+func announceBase(ref string) string {
+	i18n.Cyan("Base: %s", ref)
+	return ref
 }
 
 // commitsBetween возвращает коммиты head, отсутствующие в base, от старых к новым.
