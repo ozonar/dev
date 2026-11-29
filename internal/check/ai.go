@@ -59,8 +59,7 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction, lang string) e
 		text = ai.ClampToChars(text, ai.MaxReviewTotalChars)
 	}
 
-	verdict, err := ai.
-	(text, instruction, lang)
+	verdict, err := ai.RunCodeReview(text, instruction, lang)
 	if err != nil {
 		return fmt.Errorf(i18n.T("AI review failed: %v"), err)
 	}
