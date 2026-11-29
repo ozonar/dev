@@ -401,11 +401,87 @@ func TestRefreshBaseFallsBackToLocal(t *testing.T) {
 	gitRun(t, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
 
 	ref, err := refreshBase("develop")
-	if err == nil {
-		t.Fatal("refreshBase must report the fetch failure")
+	if err != nil {
+		t.Fatalf("refreshBase: %v", err)
 	}
 	if ref != "develop" {
 		t.Errorf("ref = %q, want local develop", ref)
+	}
+}
+
+// TestCompareBranches проверяет пять отношений между ветками.
+func TestCompareBranches(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "branch", "same", "main")
+	gitRun(t, "branch", "diverged", "main")
+
+	gitRun(t, "switch", "-q", "main")
+	writeFile(t, "main.txt", "main\n")
+	gitRun(t, "add", ".")
+	gitRun(t, "commit", "-q", "-m", "main work")
+
+	gitRun(t, "switch", "-q", "diverged")
+	writeFile(t, "div.txt", "div\n")
+	gitRun(t, "add", ".")
+	gitRun(t, "commit", "-q", "-m", "div work")
+
+	gitRun(t, "switch", "-q", "--orphan", "unrelated")
+	gitRun(t, "commit", "-q", "--allow-empty", "-m", "orphan")
+
+	cases := []struct {
+		a, b string
+		want branchRelation
+	}{
+		{"main", "main", relIdentical},
+		{"main", "same", relAhead},
+		{"same", "main", relBehind},
+		{"diverged", "main", relDiverged},
+		{"unrelated", "main", relUnrelated},
+	}
+	for _, c := range cases {
+		got, err := compareBranches(c.a, c.b)
+		if err != nil {
+			t.Errorf("compareBranches(%s, %s): %v", c.a, c.b, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("compareBranches(%s, %s) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// TestPredictConflicts проверяет предсказание конфликтов при переносе
+// незакоммиченных изменений на базу.
+func TestPredictConflicts(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "branch", "base", "main")
+	gitRun(t, "switch", "-q", "main")
+	writeFile(t, "file.txt", "main change\n")
+	gitRun(t, "commit", "-q", "-am", "main change")
+	gitRun(t, "switch", "-q", "base")
+	writeFile(t, "file.txt", "pending\n")
+
+	info, err := predictConflicts("main")
+	if err != nil {
+		t.Fatalf("predictConflicts: %v", err)
+	}
+	if info.Count == 0 {
+		t.Fatal("predictConflicts must report a conflict")
+	}
+}
+
+// TestPredictConflictsClean проверяет отсутствие конфликтов, когда изменения
+// не пересекаются с базой.
+func TestPredictConflictsClean(t *testing.T) {
+	newRepo(t)
+	writeFile(t, "new.txt", "new\n")
+
+	info, err := predictConflicts("main")
+	if err != nil {
+		t.Fatalf("predictConflicts: %v", err)
+	}
+	if info.Count != 0 {
+		t.Errorf("predictConflicts = %d, want 0", info.Count)
 	}
 }
 

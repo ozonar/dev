@@ -211,6 +211,70 @@ func containsName(names []string, name string) bool {
 	return false
 }
 
+// branchRelation описывает отношение двух веток по их коммитам.
+type branchRelation int
+
+const (
+	relIdentical branchRelation = iota
+	relAhead
+	relBehind
+	relDiverged
+	relUnrelated
+)
+
+// compareBranches определяет отношение a к b через общий предок.
+func compareBranches(a, b string) (branchRelation, error) {
+	aSHA, err := revParse(a)
+	if err != nil {
+		return relIdentical, err
+	}
+	bSHA, err := revParse(b)
+	if err != nil {
+		return relIdentical, err
+	}
+	if aSHA == bSHA {
+		return relIdentical, nil
+	}
+	base, err := gitCapture("merge-base", a, b)
+	if err != nil || base == "" {
+		return relUnrelated, nil
+	}
+	switch base {
+	case aSHA:
+		return relBehind, nil
+	case bSHA:
+		return relAhead, nil
+	default:
+		return relDiverged, nil
+	}
+}
+
+// relationText кратко описывает разрыв между текущей веткой и базой.
+// Пустая строка означает, что ветки совпадают.
+func relationText(cur, base string) string {
+	rel, err := compareBranches(cur, base)
+	if err != nil {
+		return ""
+	}
+	switch rel {
+	case relAhead:
+		return i18n.T("%s is ahead of %s", cur, base)
+	case relBehind:
+		return i18n.T("%s is ahead of %s", base, cur)
+	case relDiverged:
+		return i18n.T("branches diverged")
+	case relUnrelated:
+		return i18n.T("no common commits")
+	default:
+		return ""
+	}
+}
+
+// revParse возвращает полный хэш коммита ссылки.
+func revParse(ref string) (string, error) {
+	return gitCapture("rev-parse", ref)
+}
+
 // humanSince форматирует время последнего коммита в короткий относительный вид.
 func humanSince(t time.Time) string {
 	d := time.Since(t)
