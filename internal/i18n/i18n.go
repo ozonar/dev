@@ -147,17 +147,6 @@ func T(msgid string, args ...interface{}) string {
 	return fmt.Sprintf(s, args...)
 }
 
-// TIn переводит сообщение msgid на явно указанный язык и подставляет
-// аргументы. В отличие от T не зависит от активного языка интерфейса:
-// применяется там, где язык выбирается отдельно (например, промпт AI-ревью).
-func TIn(lang, msgid string, args ...interface{}) string {
-	s := lookupLang(lang, msgid)
-	if len(args) == 0 {
-		return s
-	}
-	return fmt.Sprintf(s, args...)
-}
-
 // N переводит сообщение с учётом правил множественного числа активного
 // языка. msgid — английская форма единственного числа; в словаре формы
 // хранятся под ключами "<msgid>.one/.few/.many/.other".
@@ -209,13 +198,6 @@ func pluralForm(n int) string {
 // lookup возвращает перевод msgid или сам msgid, если перевода нет.
 func lookup(msgid string) string {
 	s, _ := lookupOK(msgid)
-	return s
-}
-
-// lookupLang возвращает перевод msgid на язык lang или сам msgid, если
-// перевода нет.
-func lookupLang(lang, msgid string) string {
-	s, _ := lookupLangOK(lang, msgid)
 	return s
 }
 

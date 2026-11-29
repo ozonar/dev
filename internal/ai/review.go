@@ -153,7 +153,7 @@ func replaceInline(s, marker string, wrap func(string) string) string {
 
 // RunCodeReview выполняет AI-код-ревью переданного кода и возвращает вердикт.
 // text — строка с изменениями (diff) либо полным содержимым изменённых файлов.
-func RunCodeReview(text, instruction, lang string) (Verdict, error) {
+func RunCodeReview(text, instruction string) (Verdict, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		i18n.RedErr("Config error: %v", err)
@@ -168,8 +168,8 @@ func RunCodeReview(text, instruction, lang string) (Verdict, error) {
 
 	history := []HistoryEntry{
 		{Role: "system", Content: buildReviewPrompt(text)},
-		{Role: "system", Content: i18n.TIn(lang, "Answer in English ONLY")},
-		{Role: "system", Content: i18n.TIn(lang, "Review the provided code.")},
+		{Role: "system", Content: i18n.T("Answer in English ONLY")},
+		{Role: "system", Content: i18n.T("Review the provided code.")},
 	}
 
 	if instr := strings.TrimSpace(instruction); instr != "" {

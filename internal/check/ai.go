@@ -24,9 +24,8 @@ var (
 // RunAI выполняет AI-код-ревью изменённого кода.
 // info — уже определённая информация о проекте (детекция и принудительный
 // язык из флагов выполняются на уровне команд перед вызовом).
-// lang — разрешённый код языка локали для промпта и текста ревью.
 // Возвращает ErrCriticalFindings или ErrVerdictUnknown, если ревью не пройдено.
-func RunAI(info *detector.ProjectInfo, opts Options, instruction, lang string) error {
+func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 	i18n.GreenErr("Project: %s (%s)", info.Language, info.Framework)
 
 	// Определяем объём проверки.
@@ -59,7 +58,7 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction, lang string) e
 		text = ai.ClampToChars(text, ai.MaxReviewTotalChars)
 	}
 
-	verdict, err := ai.RunCodeReview(text, instruction, lang)
+	verdict, err := ai.RunCodeReview(text, instruction)
 	if err != nil {
 		return fmt.Errorf(i18n.T("AI review failed: %v"), err)
 	}

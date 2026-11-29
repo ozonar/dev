@@ -129,7 +129,7 @@ func TestRunAI_Verdicts(t *testing.T) {
 			t.Setenv("LLM_MODEL", "test-model")
 
 			scope := Scope{Name: "test", Changes: "package a\n", kind: scopeChanged}
-			err := RunAI(&detector.ProjectInfo{Language: "go", Framework: "go"}, Options{Scope: &scope}, "", "en")
+			err := RunAI(&detector.ProjectInfo{Language: "go", Framework: "go"}, Options{Scope: &scope}, "")
 			if !errors.Is(err, tt.want) {
 				t.Errorf("RunAI() error = %v, want %v", err, tt.want)
 			}

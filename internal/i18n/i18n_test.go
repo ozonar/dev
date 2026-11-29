@@ -90,20 +90,6 @@ func TestTEnglishIdentity(t *testing.T) {
 	}
 }
 
-// TestTInExplicitLang проверяет, что TIn переводит на явно указанный язык
-// независимо от активного языка интерфейса.
-func TestTInExplicitLang(t *testing.T) {
-	if got := TIn("ru", "Build successful."); got != "Сборка выполнена успешно." {
-		t.Errorf("TIn(ru) = %q", got)
-	}
-	if got := TIn("en", "Build successful."); got != "Build successful." {
-		t.Errorf("TIn(en) = %q", got)
-	}
-	if got := TIn("ru", "Review the provided code."); got != "Проведи код-ревью предоставленного кода." {
-		t.Errorf("TIn(ru) review = %q", got)
-	}
-}
-
 // TestParse проверяет разбор явно заданного кода языка: допустимы только
 // доступные локали, пустое значение и региональные варианты — ошибка.
 func TestParse(t *testing.T) {

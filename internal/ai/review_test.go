@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"dev/internal/i18n"
 )
 
 // TestBuildReviewPrompt_Rules проверяет, что системный промпт содержит
@@ -113,8 +115,11 @@ func TestRunCodeReview_SendsCodeAndLanguage(t *testing.T) {
 	t.Setenv("LLM_ENDPOINT", srv.URL)
 	t.Setenv("LLM_TOKEN", "test-token")
 	t.Setenv("LLM_MODEL", "test-model")
+	prev := i18n.Current()
+	i18n.SetLang("ru")
+	t.Cleanup(func() { i18n.SetLang(prev) })
 
-	if _, err := RunCodeReview("package foo\n\nfunc Foo() {}", "", "ru"); err != nil {
+	if _, err := RunCodeReview("package foo\n\nfunc Foo() {}", ""); err != nil {
 		t.Fatalf("RunCodeReview() error: %v", err)
 	}
 	if !strings.Contains(body, "package foo") {
@@ -149,7 +154,7 @@ func TestRunCodeReview_SendsInstruction(t *testing.T) {
 	t.Setenv("LLM_TOKEN", "test-token")
 	t.Setenv("LLM_MODEL", "test-model")
 
-	if _, err := RunCodeReview("package foo\n", "Проверь уязвимости", "ru"); err != nil {
+	if _, err := RunCodeReview("package foo\n", "Проверь уязвимости"); err != nil {
 		t.Fatalf("RunCodeReview() error: %v", err)
 	}
 	if !strings.Contains(body, "Проверь уязвимости") {
@@ -193,7 +198,7 @@ func TestRunCodeReview_RequestsVerdictWithoutCode(t *testing.T) {
 	oldStdout := os.Stdout
 	t.Cleanup(func() { os.Stdout = oldStdout })
 	os.Stdout = w
-	verdict, err := RunCodeReview(codeMarker, "", "ru")
+	verdict, err := RunCodeReview(codeMarker, "")
 	os.Stdout = oldStdout
 	if closeErr := w.Close(); closeErr != nil {
 		t.Fatalf("close pipe: %v", closeErr)
@@ -265,7 +270,7 @@ func TestRunCodeReview_RejectsTooShortAnswer(t *testing.T) {
 	t.Setenv("LLM_TOKEN", "test-token")
 	t.Setenv("LLM_MODEL", "test-model")
 
-	if _, err := RunCodeReview("код", "", "ru"); err == nil {
+	if _, err := RunCodeReview("код", ""); err == nil {
 		t.Fatal("RunCodeReview() must fail on a too short answer")
 	}
 	if calls != 3 {

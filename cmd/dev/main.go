@@ -1107,9 +1107,6 @@ func runCheck(opts check.Options) {
 // Любой непройденный исход завершает процесс с кодом 1, чтобы CI падал.
 func runCheckAI(text string) {
 	cwd, _ := os.Getwd()
-	// Язык ревью совпадает с языком интерфейса: глобальный --lang уже
-	// применён в PersistentPreRunE и учитывает конфиг и окружение.
-	lang := i18n.Current()
 
 	opts := check.Options{Expand: checkExpand}
 	if err := applyCheckScopeFlags(&opts); err != nil {
@@ -1123,7 +1120,7 @@ func runCheckAI(text string) {
 		os.Exit(1)
 	}
 
-	if err := check.RunAI(info, opts, text, lang); err != nil {
+	if err := check.RunAI(info, opts, text); err != nil {
 		i18n.RedErr("AI check failed: %v", err)
 		os.Exit(1)
 	}
