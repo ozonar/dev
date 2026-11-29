@@ -158,7 +158,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          "$RUNNER_TEMP/dev" review ai $REVIEW_SCOPE \
+          "$RUNNER_TEMP/dev" --lang ru review ai $REVIEW_SCOPE \
             > "$RUNNER_TEMP/ai-review.log" \
             2> "$RUNNER_TEMP/ai-review.console" || status=$?
           cat "$RUNNER_TEMP/ai-review.console" >&2
