@@ -275,8 +275,11 @@ func TestRunCopyAllCommits(t *testing.T) {
 	if got := readFile(t, "file.txt"); got != "pending\n" {
 		t.Errorf("file.txt = %q, want uncommitted change carried over", got)
 	}
-	if out := gitRun(t, "stash", "list"); out != "" {
-		t.Errorf("stash must be empty, got %q", out)
+	stashes := gitRun(t, "stash", "list")
+	for _, want := range []string{"dev-flow: work", "dev-flow: copy"} {
+		if !strings.Contains(stashes, want) {
+			t.Errorf("stash list does not contain %q:\n%s", want, stashes)
+		}
 	}
 }
 
@@ -299,6 +302,12 @@ func TestRunCopyUncommitted(t *testing.T) {
 	}
 	if got := readFile(t, "file.txt"); got != "pending\n" {
 		t.Errorf("file.txt = %q, want uncommitted change", got)
+	}
+	stashes := gitRun(t, "stash", "list")
+	for _, want := range []string{"dev-flow: work", "dev-flow: copy"} {
+		if !strings.Contains(stashes, want) {
+			t.Errorf("stash list does not contain %q:\n%s", want, stashes)
+		}
 	}
 }
 
@@ -406,6 +415,121 @@ func TestPromptTargetRejectsHugeNumber(t *testing.T) {
 	in := strings.NewReader("999999999999999999999999\n")
 	if _, _, err := promptTarget(nil, DefaultDays, in); err == nil {
 		t.Fatal("huge number must be rejected as an invalid selection")
+	}
+}
+
+// hasBranch сообщает, существует ли локальная ветка.
+func hasBranch(t *testing.T, name string) bool {
+	t.Helper()
+	out := gitRun(t, "branch", "--list", name)
+	return strings.TrimSpace(out) != ""
+}
+
+// TestRunMoveAllCommitsDeletesOld проверяет перенос коммитов и незакоммиченных
+// изменений с удалением предыдущей ветки.
+func TestRunMoveAllCommitsDeletesOld(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "switch", "-q", "-c", "work")
+	writeFile(t, "one.txt", "one\n")
+	gitRun(t, "add", ".")
+	gitRun(t, "commit", "-q", "-m", "work 1")
+	writeFile(t, "file.txt", "pending\n")
+
+	if err := RunMove(MoveOptions{
+		CopyOptions: CopyOptions{
+			Options: Options{Branch: "moved", From: "main"},
+			Changes: CopyAll,
+		},
+		DeleteOld: true,
+	}); err != nil {
+		t.Fatalf("RunMove: %v", err)
+	}
+	if branch := gitRun(t, "branch", "--show-current"); branch != "moved" {
+		t.Fatalf("current branch = %s, want moved", branch)
+	}
+	if log := gitRun(t, "log", "--format=%s"); !strings.Contains(log, "work 1") {
+		t.Errorf("log does not contain work 1:\n%s", log)
+	}
+	if got := readFile(t, "file.txt"); got != "pending\n" {
+		t.Errorf("file.txt = %q, want moved change", got)
+	}
+	if hasBranch(t, "work") {
+		t.Error("previous branch work must be deleted")
+	}
+	if out := gitRun(t, "stash", "list"); out != "" {
+		t.Errorf("stash must be empty after move, got %q", out)
+	}
+}
+
+// TestRunMoveKeepsOldWithoutFlag проверяет, что без --delete-old в
+// неинтерактивном режиме предыдущая ветка сохраняется.
+func TestRunMoveKeepsOldWithoutFlag(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "switch", "-q", "-c", "work")
+	writeFile(t, "file.txt", "pending\n")
+
+	if err := RunMove(MoveOptions{
+		CopyOptions: CopyOptions{Options: Options{Branch: "moved", From: "main"}},
+	}); err != nil {
+		t.Fatalf("RunMove: %v", err)
+	}
+	if !hasBranch(t, "work") {
+		t.Error("previous branch work must be kept without --delete-old")
+	}
+	if got := readFile(t, "file.txt"); got != "pending\n" {
+		t.Errorf("file.txt = %q, want moved change", got)
+	}
+	if out := gitRun(t, "stash", "list"); out != "" {
+		t.Errorf("stash must be empty after move, got %q", out)
+	}
+}
+
+// TestRunMoveKeepsBranchWithUnmovedCommits проверяет fail-safe: ветка с
+// коммитами, которые не переносились, не удаляется даже при --delete-old.
+func TestRunMoveKeepsBranchWithUnmovedCommits(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "switch", "-q", "-c", "work")
+	writeFile(t, "committed.txt", "committed\n")
+	gitRun(t, "add", ".")
+	gitRun(t, "commit", "-q", "-m", "committed work")
+	writeFile(t, "file.txt", "pending\n")
+
+	if err := RunMove(MoveOptions{
+		CopyOptions: CopyOptions{Options: Options{Branch: "moved", From: "main"}},
+		DeleteOld:   true,
+	}); err != nil {
+		t.Fatalf("RunMove: %v", err)
+	}
+	if !hasBranch(t, "work") {
+		t.Error("branch with unmoved commits must be kept")
+	}
+	if log := gitRun(t, "log", "--format=%s"); strings.Contains(log, "committed work") {
+		t.Errorf("uncommitted mode must not move commits:\n%s", log)
+	}
+	if got := readFile(t, "file.txt"); got != "pending\n" {
+		t.Errorf("file.txt = %q, want moved change", got)
+	}
+}
+
+// TestRunMoveInteractiveDeclines проверяет отказ от удаления предыдущей ветки
+// в интерактивном режиме.
+func TestRunMoveInteractiveDeclines(t *testing.T) {
+	newRepo(t)
+	gitRun(t, "switch", "-q", "-c", "work")
+	writeFile(t, "file.txt", "pending\n")
+
+	// Имя ветки, базовая ветка по умолчанию, режим по умолчанию, отказ.
+	in := strings.NewReader("moved\n\n\nn\n")
+	if err := RunMove(MoveOptions{
+		CopyOptions: CopyOptions{Options: Options{In: in}},
+	}); err != nil {
+		t.Fatalf("RunMove: %v", err)
+	}
+	if !hasBranch(t, "work") {
+		t.Error("previous branch work must be kept after declining")
+	}
+	if got := readFile(t, "file.txt"); got != "pending\n" {
+		t.Errorf("file.txt = %q, want moved change", got)
 	}
 }
 

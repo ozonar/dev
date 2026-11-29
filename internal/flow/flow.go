@@ -44,6 +44,27 @@ type CopyOptions struct {
 	Changes CopyChanges
 }
 
+// MoveOptions — параметры сценария flow move. От copy отличается тем, что
+// после переноса предыдущая ветка может быть удалена.
+type MoveOptions struct {
+	CopyOptions
+	// DeleteOld удаляет предыдущую ветку без вопроса. В интерактивном режиме
+	// без этого флага решение принимает пользователь.
+	DeleteOld bool
+}
+
+// copyResult описывает выполненный перенос работы в новую ветку.
+// Пустой Target означает, что сценарий отменён пользователем.
+type copyResult struct {
+	Source      string
+	Target      string
+	Base        string
+	BaseRef     string
+	Changes     CopyChanges
+	Commits     []string
+	Interactive bool
+}
+
 // ParseCopyChanges разбирает значение флага --changes.
 func ParseCopyChanges(s string) (CopyChanges, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -102,7 +123,7 @@ func Run(opts Options) error {
 	// Введённое вручную имя существующей ветки — это переключение на неё,
 	// о чём нужно предупредить: пользователь мог ожидать создания новой.
 	if interactive && !fromList && (localBranchExists(target) || onRemote) {
-		if !confirm(opts.In, "Branch %s already exists, switching to it? [Y/n]: ", target) {
+		if !confirm(opts.In, true, "Branch %s already exists, switching to it? [Y/n]: ", target) {
 			i18n.Yellow("Cancelled.")
 			return nil
 		}
@@ -121,20 +142,39 @@ func Run(opts Options) error {
 	return createBranch(cur, target, base)
 }
 
-// RunCopy создаёт новую ветку и переносит в неё незакоммиченные изменения
-// либо все уникальные изменения текущей ветки.
+// RunCopy создаёт новую ветку и копирует в неё незакоммиченные изменения
+// либо все уникальные изменения текущей ветки. Стэш исходной ветки остаётся:
+// при возврате в неё отложенные изменения можно развернуть.
 func RunCopy(opts CopyOptions) error {
+	_, err := transferWork(opts, true)
+	return err
+}
+
+// RunMove создаёт новую ветку, переносит в неё работу и предлагает удалить
+// предыдущую ветку. В отличие от copy стэш после переноса удаляется.
+func RunMove(opts MoveOptions) error {
+	opts.Options = withDefaults(opts.Options)
+	res, err := transferWork(opts.CopyOptions, false)
+	if err != nil {
+		return err
+	}
+	return offerDeleteSource(opts, res)
+}
+
+// transferWork выполняет сценарий создания ветки и переноса в неё работы.
+// copyMode включает копирование: изменения сохраняются и в стэше новой ветки.
+func transferWork(opts CopyOptions, copyMode bool) (copyResult, error) {
 	opts.Options = withDefaults(opts.Options)
 	if !isGitRepo() {
-		return fmt.Errorf("%s", i18n.T("not a git repository"))
+		return copyResult{}, fmt.Errorf("%s", i18n.T("not a git repository"))
 	}
 	cur, err := currentBranch()
 	if err != nil {
-		return err
+		return copyResult{}, err
 	}
 	def, err := defaultBranch()
 	if err != nil {
-		return err
+		return copyResult{}, err
 	}
 
 	target := strings.TrimSpace(opts.Branch)
@@ -142,39 +182,51 @@ func RunCopy(opts CopyOptions) error {
 	if interactive {
 		locals, err := listLocalBranches()
 		if err != nil {
-			return err
+			return copyResult{}, err
 		}
 		recent := recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
 		printRecent(recent, opts.Days)
 		target = promptLine(opts.In, "New branch name: ")
 		if target == "" {
 			i18n.Yellow("Cancelled.")
-			return nil
+			return copyResult{}, nil
 		}
 	}
 
 	if err := validateBranchName(target); err != nil {
-		return err
+		return copyResult{}, err
 	}
 	if localBranchExists(target) {
-		return fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
+		return copyResult{}, fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
 	}
 	if _, ok := remoteBranchRef(target); ok {
-		return fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
+		return copyResult{}, fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
 	}
 
 	base, err := chooseBase(opts.Options, def, interactive, false)
 	if err != nil {
-		return err
+		return copyResult{}, err
 	}
 	changes := opts.Changes
 	if interactive {
 		changes, err = promptChanges(opts.In)
 		if err != nil {
-			return err
+			return copyResult{}, err
 		}
 	}
-	return copyToBranch(cur, target, base, changes)
+	baseRef, commits, err := copyToBranch(cur, target, base, changes, copyMode)
+	if err != nil {
+		return copyResult{}, err
+	}
+	return copyResult{
+		Source:      cur,
+		Target:      target,
+		Base:        base,
+		BaseRef:     baseRef,
+		Changes:     changes,
+		Commits:     commits,
+		Interactive: interactive,
+	}, nil
 }
 
 // withDefaults заполняет значения, без которых сценарий не имеет смысла.
@@ -313,14 +365,16 @@ func allDigits(s string) bool {
 	return true
 }
 
-// confirm задаёт вопрос с подтверждением по умолчанию «да».
-// Пустой ответ, y и yes означают согласие, любой другой — отказ.
-func confirm(in io.Reader, msgid string, args ...interface{}) bool {
+// confirm задаёт вопрос с ответом по умолчанию. Пустой ответ принимает
+// значение def, явные y/yes и n/no переопределяют его.
+func confirm(in io.Reader, def bool, msgid string, args ...interface{}) bool {
 	switch strings.ToLower(promptLine(in, msgid, args...)) {
-	case "", "y", "yes":
+	case "y", "yes":
 		return true
-	default:
+	case "n", "no":
 		return false
+	default:
+		return def
 	}
 }
 
@@ -390,56 +444,133 @@ func createBranch(cur, target, base string) error {
 	return nil
 }
 
-// copyToBranch создаёт ветку от базы и переносит в неё выбранные изменения.
-func copyToBranch(cur, target, base string, changes CopyChanges) error {
+// copyToBranch создаёт ветку от базы и копирует в неё выбранные изменения.
+// Стэши создаются в исходной ветке до переключения: в режиме copy — для
+// исходной и новой ветки, в режиме move — только для исходной.
+func copyToBranch(cur, target, base string, changes CopyChanges, copyMode bool) (string, []string, error) {
 	baseRef, warn := refreshBase(base)
 	if baseRef == "" {
-		return fmt.Errorf("%s: %w", i18n.T("base branch %q not found", base), warn)
+		return "", nil, fmt.Errorf("%s: %w", i18n.T("base branch %q not found", base), warn)
 	}
 	if warn != nil {
 		i18n.Yellow("Could not fetch %s from origin, using local branch: %v", base, warn)
 	}
 
-	var commits []string
-	if changes == CopyAll {
-		var err error
-		commits, err = commitsBetween(baseRef, "HEAD")
-		if err != nil {
-			return err
-		}
+	// Коммиты нужны и для переноса, и для проверки безопасности удаления
+	// исходной ветки в сценарии move.
+	commits, err := commitsBetween(baseRef, "HEAD")
+	if err != nil {
+		return "", nil, err
 	}
 
-	stash, stashed, err := pushStash(target, cur)
+	srcStash, stashed, err := pushStash(cur, "")
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T("could not stash changes"), err)
+		return "", nil, fmt.Errorf("%s: %w", i18n.T("could not stash changes"), err)
+	}
+	var tgtStash stashEntry
+	if stashed && copyMode {
+		// Второй стэш с тем же содержимым нужен новой ветке, поэтому
+		// изменения возвращаются в дерево и снова убираются.
+		if err := applyStashKeep(srcStash); err != nil {
+			return "", nil, err
+		}
+		var stashedTgt bool
+		tgtStash, stashedTgt, err = pushStash(target, "")
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: %w", i18n.T("could not stash changes"), err)
+		}
+		if !stashedTgt {
+			return "", nil, fmt.Errorf("stash for branch %s was not created", target)
+		}
 	}
 	if err := gitStream("switch", "--no-track", "-c", target, baseRef); err != nil {
 		if stashed {
-			restoreEntry(stash)
+			restoreEntry(srcStash)
 		}
-		return fmt.Errorf("%s: %w", i18n.T("could not create branch %s", target), err)
+		return "", nil, fmt.Errorf("%s: %w", i18n.T("could not create branch %s", target), err)
 	}
 	i18n.Green("Created branch %s from %s.", target, base)
 
-	for _, sha := range commits {
-		conflict, err := cherryPick(sha)
-		if err != nil {
-			if conflict || cherryPickInProgress() {
-				i18n.Red("Cherry-pick stopped at %s.", shortSHA(sha))
-				i18n.Yellow("Resolve conflicts, then run: git cherry-pick --continue")
-				i18n.Yellow("To abort: git cherry-pick --abort")
-				if stashed {
-					i18n.Yellow("Uncommitted changes are safe in %s.", stash.Ref)
+	if changes == CopyAll {
+		for _, sha := range commits {
+			conflict, err := cherryPick(sha)
+			if err != nil {
+				if conflict || cherryPickInProgress() {
+					i18n.Red("Cherry-pick stopped at %s.", shortSHA(sha))
+					i18n.Yellow("Resolve conflicts, then run: git cherry-pick --continue")
+					i18n.Yellow("To abort: git cherry-pick --abort")
+					if stashed {
+						i18n.Yellow("Uncommitted changes are safe in %s.",
+							pendingStash(copyMode, srcStash, tgtStash).Ref)
+					}
 				}
+				return baseRef, commits, err
 			}
-			return err
+		}
+		if len(commits) > 0 {
+			i18n.Green("Transferred commits: %d.", len(commits))
 		}
 	}
-	if len(commits) > 0 {
-		i18n.Green("Copied commits: %d.", len(commits))
-	}
 	if stashed {
-		restoreEntry(stash)
+		if copyMode {
+			if err := applyStashKeep(tgtStash); err != nil {
+				i18n.Red("%v", err)
+				i18n.Yellow("Your changes are safe in %s. Restore manually: git stash apply %s",
+					tgtStash.Ref, tgtStash.Ref)
+			}
+		} else {
+			restoreEntry(srcStash)
+		}
+	}
+	return baseRef, commits, nil
+}
+
+// pendingStash возвращает стэш, который останется неприменённым при сбое:
+// в режиме copy это стэш новой ветки, в режиме move — исходной.
+func pendingStash(copyMode bool, src, tgt stashEntry) stashEntry {
+	if copyMode {
+		return tgt
+	}
+	return src
+}
+
+// offerDeleteSource предлагает удалить ветку, из которой перенесена работа.
+// Ветка сохраняется, если она корневая или содержит неперенесённые коммиты.
+func offerDeleteSource(opts MoveOptions, res copyResult) error {
+	if res.Target == "" {
+		return nil
+	}
+	def, err := defaultBranch()
+	if err != nil {
+		return err
+	}
+	if res.Source == res.Base || isRootBranch(res.Source, def) {
+		return nil
+	}
+	if res.Changes == CopyUncommitted && len(res.Commits) > 0 {
+		i18n.Yellow("Branch %s is kept: it has %d commit(s) that were not moved.",
+			res.Source, len(res.Commits))
+		return nil
+	}
+	remove := opts.DeleteOld
+	if !remove && res.Interactive {
+		remove = confirm(opts.In, false, "Delete previous branch %s? [y/N]: ", res.Source)
+	}
+	if !remove {
+		i18n.Yellow("Branch %s kept.", res.Source)
+		return nil
+	}
+	return deleteBranch(res.Source)
+}
+
+// deleteBranch удаляет локальную ветку. Ветка origin не затрагивается.
+func deleteBranch(name string) error {
+	if err := gitStream("branch", "-D", name); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("could not delete branch %s", name), err)
+	}
+	i18n.Green("Deleted branch %s.", name)
+	if _, ok := remoteBranchRef(name); ok {
+		i18n.Yellow("Remote branch origin/%s is not deleted.", name)
 	}
 	return nil
 }

@@ -898,15 +898,15 @@ Use 'dev self-config' to set up your API endpoint, token, and model.`,
 	},
 }
 
-// Флаги dev flow / dev flow copy для неинтерактивного запуска.
+// Флаги dev flow / dev flow copy / dev flow move для неинтерактивного запуска.
+// Команды выполняются по одной, а значения по умолчанию совпадают, поэтому
+// переменные общие и не смешивают состояние между запусками.
 var (
-	flowBranch      string
-	flowFrom        string
-	flowDays        int
-	flowCopyBranch  string
-	flowCopyFrom    string
-	flowCopyChanges string
-	flowCopyDays    int
+	flowBranch    string
+	flowFrom      string
+	flowDays      int
+	flowChanges   string
+	flowDeleteOld bool
 )
 
 var flowCmd = &cobra.Command{
@@ -944,6 +944,48 @@ Examples:
 	},
 }
 
+var flowMoveCmd = &cobra.Command{
+	Use:   "move",
+	Short: "Move your work into a new branch and optionally delete the old one",
+	Long: `Create a new branch from a base branch, move either uncommitted changes or
+all unique changes of the current branch into it, then optionally delete the
+previous branch.
+
+Without flags the command asks for the new branch name, the base branch, what
+to move and whether to delete the previous branch. With --branch it runs
+non-interactively; use --delete-old to remove the previous branch automatically.
+
+The previous branch is kept when it is a root branch or when it has commits
+that were not moved.
+
+Examples:
+  dev flow move
+  dev flow move --branch hotfix/login
+  dev flow move --branch hotfix/login --from main --changes all --delete-old`,
+	Run: func(cmd *cobra.Command, args []string) {
+		changes, err := flow.ParseCopyChanges(flowChanges)
+		if err != nil {
+			i18n.Red("Error: %v", err)
+			os.Exit(1)
+		}
+		opts := flow.MoveOptions{
+			CopyOptions: flow.CopyOptions{
+				Options: flow.Options{
+					Branch: flowBranch,
+					From:   flowFrom,
+					Days:   flowDays,
+				},
+				Changes: changes,
+			},
+			DeleteOld: flowDeleteOld,
+		}
+		if err := flow.RunMove(opts); err != nil {
+			i18n.Red("Error: %v", err)
+			os.Exit(1)
+		}
+	},
+}
+
 var flowCopyCmd = &cobra.Command{
 	Use:   "copy",
 	Short: "Create a branch and copy your work into it",
@@ -958,16 +1000,16 @@ Examples:
   dev flow copy --branch hotfix/login
   dev flow copy --branch hotfix/login --from main --changes all`,
 	Run: func(cmd *cobra.Command, args []string) {
-		changes, err := flow.ParseCopyChanges(flowCopyChanges)
+		changes, err := flow.ParseCopyChanges(flowChanges)
 		if err != nil {
 			i18n.Red("Error: %v", err)
 			os.Exit(1)
 		}
 		opts := flow.CopyOptions{
 			Options: flow.Options{
-				Branch: flowCopyBranch,
-				From:   flowCopyFrom,
-				Days:   flowCopyDays,
+				Branch: flowBranch,
+				From:   flowFrom,
+				Days:   flowDays,
 			},
 			Changes: changes,
 		}
@@ -985,14 +1027,24 @@ func init() {
 		"Base branch for a new branch")
 	flowCmd.Flags().IntVar(&flowDays, "days", flow.DefaultDays,
 		"Show branches active during the last N days")
-	flowCopyCmd.Flags().StringVarP(&flowCopyBranch, "branch", "b", "",
+	flowCopyCmd.Flags().StringVarP(&flowBranch, "branch", "b", "",
 		"New branch name (non-interactive)")
-	flowCopyCmd.Flags().StringVar(&flowCopyFrom, "from", "",
+	flowCopyCmd.Flags().StringVar(&flowFrom, "from", "",
 		"Base branch to fork from")
-	flowCopyCmd.Flags().StringVar(&flowCopyChanges, "changes", "uncommitted",
+	flowCopyCmd.Flags().StringVar(&flowChanges, "changes", "uncommitted",
 		"What to copy: uncommitted|all")
-	flowCopyCmd.Flags().IntVar(&flowCopyDays, "days", flow.DefaultDays,
+	flowCopyCmd.Flags().IntVar(&flowDays, "days", flow.DefaultDays,
 		"Show branches active during the last N days")
+	flowMoveCmd.Flags().StringVarP(&flowBranch, "branch", "b", "",
+		"New branch name (non-interactive)")
+	flowMoveCmd.Flags().StringVar(&flowFrom, "from", "",
+		"Base branch to fork from")
+	flowMoveCmd.Flags().StringVar(&flowChanges, "changes", "uncommitted",
+		"What to move: uncommitted|all")
+	flowMoveCmd.Flags().IntVar(&flowDays, "days", flow.DefaultDays,
+		"Show branches active during the last N days")
+	flowMoveCmd.Flags().BoolVar(&flowDeleteOld, "delete-old", false,
+		"Delete the previous branch after moving")
 }
 
 var checkAll bool
@@ -1251,6 +1303,7 @@ func main() {
 	checkCmd.AddCommand(checkAICmd)
 	rootCmd.AddCommand(flowCmd)
 	flowCmd.AddCommand(flowCopyCmd)
+	flowCmd.AddCommand(flowMoveCmd)
 	migrateCmd.AddCommand(migrateStatusCmd)
 	migrateCmd.AddCommand(migrateNewCmd)
 	// Разрешаем произвольные аргументы на корне, чтобы перехватывать
