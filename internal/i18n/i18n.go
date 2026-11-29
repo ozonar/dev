@@ -107,6 +107,19 @@ func normalize(code string) string {
 	return lower
 }
 
+// Parse проверяет код языка, заданный явно (например, флагом --lang).
+// Допустимы только коды доступных локалей (en, ru).
+func Parse(code string) (string, error) {
+	lower := strings.ToLower(strings.TrimSpace(code))
+	mu.RLock()
+	_, ok := catalogs[lower]
+	mu.RUnlock()
+	if !ok {
+		return "", fmt.Errorf(T("unsupported language %q"), code)
+	}
+	return lower, nil
+}
+
 // detectLang определяет язык из переменных окружения в порядке приоритета:
 // LC_ALL > LC_MESSAGES > LANG. По умолчанию — английский.
 func detectLang() string {
@@ -128,6 +141,17 @@ func detectLang() string {
 // format-вербов (%s, %d, %v), поэтому перевод может менять порядок слов.
 func T(msgid string, args ...interface{}) string {
 	s := lookup(msgid)
+	if len(args) == 0 {
+		return s
+	}
+	return fmt.Sprintf(s, args...)
+}
+
+// TIn переводит сообщение msgid на явно указанный язык и подставляет
+// аргументы. В отличие от T не зависит от активного языка интерфейса:
+// применяется там, где язык выбирается отдельно (например, промпт AI-ревью).
+func TIn(lang, msgid string, args ...interface{}) string {
+	s := lookupLang(lang, msgid)
 	if len(args) == 0 {
 		return s
 	}
@@ -188,14 +212,25 @@ func lookup(msgid string) string {
 	return s
 }
 
-// lookupOK возвращает перевод и признак его наличия.
+// lookupLang возвращает перевод msgid на язык lang или сам msgid, если
+// перевода нет.
+func lookupLang(lang, msgid string) string {
+	s, _ := lookupLangOK(lang, msgid)
+	return s
+}
+
+// lookupOK возвращает перевод на активный язык и признак его наличия.
 func lookupOK(msgid string) (string, bool) {
-	l := Current()
-	if l == "en" {
+	return lookupLangOK(Current(), msgid)
+}
+
+// lookupLangOK возвращает перевод msgid на язык lang и признак его наличия.
+func lookupLangOK(lang, msgid string) (string, bool) {
+	if lang == "en" {
 		return msgid, false
 	}
 	mu.RLock()
-	c, ok := catalogs[l]
+	c, ok := catalogs[lang]
 	mu.RUnlock()
 	if !ok {
 		return msgid, false

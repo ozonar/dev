@@ -90,6 +90,54 @@ func TestTEnglishIdentity(t *testing.T) {
 	}
 }
 
+// TestTInExplicitLang проверяет, что TIn переводит на явно указанный язык
+// независимо от активного языка интерфейса.
+func TestTInExplicitLang(t *testing.T) {
+	if got := TIn("ru", "Build successful."); got != "Сборка выполнена успешно." {
+		t.Errorf("TIn(ru) = %q", got)
+	}
+	if got := TIn("en", "Build successful."); got != "Build successful." {
+		t.Errorf("TIn(en) = %q", got)
+	}
+	if got := TIn("ru", "Review the provided code."); got != "Проведи код-ревью предоставленного кода." {
+		t.Errorf("TIn(ru) review = %q", got)
+	}
+}
+
+// TestParse проверяет разбор явно заданного кода языка: допустимы только
+// доступные локали, пустое значение и региональные варианты — ошибка.
+func TestParse(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"ru", "ru", false},
+		{"RU", "ru", false},
+		{"en", "en", false},
+		{"de", "", true},
+		{"", "", true},
+		{"auto", "", true},
+		{"ru_RU.UTF-8", "", true},
+	}
+	for _, c := range cases {
+		got, err := Parse(c.in)
+		if c.wantErr {
+			if err == nil {
+				t.Errorf("Parse(%q) должен вернуть ошибку", c.in)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("Parse(%q) неожиданная ошибка: %v", c.in, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("Parse(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestNewlineCanonicalization(t *testing.T) {
 	SetLang("ru")
 	resetLang(t)

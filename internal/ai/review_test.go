@@ -1,40 +1,25 @@
 package ai
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-// TestBuildReviewPrompt_ContainsText проверяет, что промпт содержит
-// переданный текст для ревью.
-func TestBuildReviewPrompt_ContainsText(t *testing.T) {
-	text := "package foo\n\nfunc Foo() {}"
-	prompt := buildReviewPrompt(text)
+// TestBuildReviewPrompt_Rules проверяет, что системный промпт содержит
+// правила честного ревью и не содержит код.
+func TestBuildReviewPrompt_Rules(t *testing.T) {
+	prompt := buildReviewPrompt("")
 
-	// Промпт должен содержать инструкцию не выдумывать проблемы.
 	if !strings.Contains(prompt, "НЕ выдумывай") {
 		t.Errorf("prompt should instruct the LLM not to invent problems")
 	}
-	// Промпт должен содержать переданный код.
-	if !strings.Contains(prompt, "package foo") {
-		t.Errorf("prompt should contain the review text")
-	}
-}
-
-// TestBuildReviewPrompt_IncompleteContext проверяет, что промпт запрещает
-// считать отсутствие определения ошибкой компиляции.
-func TestBuildReviewPrompt_IncompleteContext(t *testing.T) {
-	prompt := buildReviewPrompt("diff --git a/foo.go b/foo.go")
 	if !strings.Contains(prompt, "НЕ значит, что он не определён") {
 		t.Errorf("prompt should forbid undefined conclusions from missing code")
 	}
-}
-
-// TestBuildReviewPrompt_NeuroslopCategory проверяет, что промпт содержит
-// четвёртую категорию — поиск признаков нейрослопа.
-func TestBuildReviewPrompt_NeuroslopCategory(t *testing.T) {
-	prompt := buildReviewPrompt("diff --git a/foo.go b/foo.go")
-
 	if !strings.Contains(prompt, "Признаки нейрослопа") {
 		t.Errorf("prompt should contain the neuroslop category")
 	}
@@ -43,16 +28,19 @@ func TestBuildReviewPrompt_NeuroslopCategory(t *testing.T) {
 	}
 }
 
-// TestBuildReviewPrompt_EmptyText проверяет, что промпт корректен при
-// пустом тексте (промпт собирается, но код отсутствует).
-func TestBuildReviewPrompt_EmptyText(t *testing.T) {
-	prompt := buildReviewPrompt("")
+// TestBuildReviewPrompt_ContainsCode проверяет, что код попадает
+// в раздел кода системного промпта.
+func TestBuildReviewPrompt_ContainsCode(t *testing.T) {
+	const code = "package foo\n\nfunc Foo() {}"
+	prompt := buildReviewPrompt(code)
 
-	if !strings.Contains(prompt, "Код для ревью") {
-		t.Errorf("prompt should contain the code section header")
+	section := strings.Index(prompt, "=== Код для ревью ===")
+	codeIdx := strings.Index(prompt, code)
+	if section < 0 {
+		t.Fatalf("prompt should contain the code section header")
 	}
-	if strings.Count(prompt, "=== Код для ревью ===") != 1 {
-		t.Errorf("prompt should contain exactly one code section")
+	if codeIdx < section {
+		t.Errorf("code should follow the code section header")
 	}
 }
 
@@ -102,6 +90,131 @@ func TestRenderMarkdown_InlineCode(t *testing.T) {
 	}
 	if !strings.Contains(got, "foo()") || !strings.Contains(got, "bar()") {
 		t.Errorf("renderMarkdown should keep inline code text, got: %q", got)
+	}
+}
+
+// TestRunCodeReview_SendsCodeAndLanguage проверяет, что в запрос к LLM
+// попадают текст кода и требование отвечать на выбранном языке.
+func TestRunCodeReview_SendsCodeAndLanguage(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "no problems\nVERDICT: OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LLM_ENDPOINT", srv.URL)
+	t.Setenv("LLM_TOKEN", "test-token")
+	t.Setenv("LLM_MODEL", "test-model")
+
+	if _, err := RunCodeReview("package foo\n\nfunc Foo() {}", "", "ru"); err != nil {
+		t.Fatalf("RunCodeReview() error: %v", err)
+	}
+	if !strings.Contains(body, "package foo") {
+		t.Errorf("request should contain the code")
+	}
+	if !strings.Contains(body, "Ответь ТОЛЬКО на русском") {
+		t.Errorf("request should contain the Russian answer instruction")
+	}
+	// Без инструкции пустое user-сообщение не отправляется.
+	if strings.Contains(body, `"content":""`) {
+		t.Errorf("request should not contain an empty message")
+	}
+}
+
+// TestRunCodeReview_SendsInstruction проверяет, что непустая инструкция
+// пользователя попадает в запрос.
+func TestRunCodeReview_SendsInstruction(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "no problems\nVERDICT: OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LLM_ENDPOINT", srv.URL)
+	t.Setenv("LLM_TOKEN", "test-token")
+	t.Setenv("LLM_MODEL", "test-model")
+
+	if _, err := RunCodeReview("package foo\n", "Проверь уязвимости", "ru"); err != nil {
+		t.Fatalf("RunCodeReview() error: %v", err)
+	}
+	if !strings.Contains(body, "Проверь уязвимости") {
+		t.Errorf("request should contain the user instruction")
+	}
+}
+
+// TestRunCodeReview_RequestsVerdictWithoutCode проверяет, что при ответе без
+// вердикта второй запрос отправляет только ревью, без повторной отправки кода.
+func TestRunCodeReview_RequestsVerdictWithoutCode(t *testing.T) {
+	const codeMarker = "UNIQUE_CODE_MARKER"
+	var calls int
+	var secondBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		data, _ := io.ReadAll(r.Body)
+		content := "Ревью без вердикта"
+		if calls > 1 {
+			secondBody = string(data)
+			content = "VERDICT: OK"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": content}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LLM_ENDPOINT", srv.URL)
+	t.Setenv("LLM_TOKEN", "test-token")
+	t.Setenv("LLM_MODEL", "test-model")
+
+	verdict, err := RunCodeReview(codeMarker, "", "ru")
+	if err != nil {
+		t.Fatalf("RunCodeReview() error: %v", err)
+	}
+	if verdict != VerdictOK {
+		t.Errorf("verdict = %v, want OK", verdict)
+	}
+	if calls != 2 {
+		t.Fatalf("expected 2 requests, got %d", calls)
+	}
+	if strings.Contains(secondBody, codeMarker) {
+		t.Errorf("second request should not contain the code")
+	}
+	if !strings.Contains(secondBody, "Ревью без вердикта") {
+		t.Errorf("second request should contain the review text")
+	}
+}
+
+// TestRequestVerdict проверяет разбор вердикта из ответа на повторный запрос.
+func TestRequestVerdict(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "VERDICT: CRITICAL"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &Config{Endpoint: srv.URL, Token: "test-token", Model: "test-model"}
+	if got := requestVerdict(cfg, "Найден баг"); got != VerdictCritical {
+		t.Errorf("requestVerdict() = %v, want CRITICAL", got)
 	}
 }
 

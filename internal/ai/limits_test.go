@@ -6,9 +6,10 @@ import (
 	"testing"
 )
 
-// TestPrepareHistory_TrimsLongMessage проверяет, что сообщение длиннее
-// MaxMessageLines строк обрезается до последних строк с пометкой о пропуске.
-func TestPrepareHistory_TrimsLongMessage(t *testing.T) {
+// TestPrepareHistory_DoesNotTrimMessages проверяет, что подготовка истории
+// не обрезает сообщения построчно: код ревью и вывод команд передаются
+// целиком, а обрезка вывода выполняется при добавлении в историю.
+func TestPrepareHistory_DoesNotTrimMessages(t *testing.T) {
 	var lines []string
 	for i := 0; i < 30; i++ {
 		lines = append(lines, "line-"+strconv.Itoa(i))
@@ -22,20 +23,9 @@ func TestPrepareHistory_TrimsLongMessage(t *testing.T) {
 	if len(prepared) != 2 {
 		t.Fatalf("expected 2 entries, got %d", len(prepared))
 	}
-
-	content := prepared[1].Content
-	if !strings.Contains(content, "(15 lines omitted)") {
-		t.Errorf("content should note omitted lines, got: %q", content)
+	if prepared[1].Content != history[1].Content {
+		t.Errorf("message should not be trimmed")
 	}
-	// Первая строка исходного вывода должна быть отброшена.
-	if strings.Contains(content, "line-0") {
-		t.Errorf("old lines should be dropped, got: %q", content)
-	}
-	// Последняя строка исходного вывода должна сохраниться.
-	if !strings.Contains(content, "line-29") {
-		t.Errorf("last line should be kept, got: %q", content)
-	}
-	// System-сообщение не должно меняться.
 	if prepared[0].Content != "system prompt" {
 		t.Errorf("system message changed: %q", prepared[0].Content)
 	}

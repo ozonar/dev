@@ -53,6 +53,18 @@ func printVerdict(v Verdict) {
 	}
 }
 
+// verdictPrompt — системный промпт для повторного запроса вердикта
+// по готовому ревью; сам код при этом не отправляется.
+const verdictPrompt = `Тебе передан готовый текст код-ревью. Не переписывай и не дополняй его.
+Определи вердикт по правилам:
+- VERDICT: CRITICAL — если в ревью есть хотя бы одна критическая проблема: runtime-баг, утечка ресурсов, уязвимость, потеря данных, неверная бизнес-логика;
+- VERDICT: OK — если критических проблем нет.
+
+Ответь ровно одной строкой без пояснений:
+VERDICT: CRITICAL
+или
+VERDICT: OK`
+
 // buildReviewPrompt формирует системный промпт для код-ревью.
 // Просит LLM не выдумывать проблем, которых нет, и фокусироваться
 // на реально критических местах.
@@ -137,7 +149,7 @@ func replaceInline(s, marker string, wrap func(string) string) string {
 
 // RunCodeReview выполняет AI-код-ревью переданного кода и возвращает вердикт.
 // text — строка с изменениями (diff) либо полным содержимым изменённых файлов.
-func RunCodeReview(text, instruction string) (Verdict, error) {
+func RunCodeReview(text, instruction, lang string) (Verdict, error) {
 	cfg, err := LoadConfig()
 	if err != nil {
 		i18n.RedErr("Config error: %v", err)
@@ -152,8 +164,12 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 
 	history := []HistoryEntry{
 		{Role: "system", Content: buildReviewPrompt(text)},
-		{Role: "user", Content: "Проведи код-ревью предоставленного кода."},
-		{Role: "user", Content: strings.TrimSpace(instruction)},
+		{Role: "system", Content: i18n.TIn(lang, "Answer in English ONLY")},
+		{Role: "system", Content: i18n.TIn(lang, "Review the provided code.")},
+	}
+
+	if instr := strings.TrimSpace(instruction); instr != "" {
+		history = append(history, HistoryEntry{Role: "user", Content: instr})
 	}
 
 	i18n.CyanErr("Sending code to LLM for review...")
@@ -166,6 +182,24 @@ func RunCodeReview(text, instruction string) (Verdict, error) {
 	fmt.Println(renderMarkdown(review))
 
 	verdict := parseVerdict(review)
+	if verdict == VerdictUnknown {
+		verdict = requestVerdict(cfg, review)
+	}
 	printVerdict(verdict)
 	return verdict, nil
+}
+
+// requestVerdict просит модель вынести вердикт по готовому ревью, не отправляя
+// код повторно. Возвращает VerdictUnknown, если запрос не удался или модель
+// снова не сообщила вердикт.
+func requestVerdict(cfg *Config, review string) Verdict {
+	history := []HistoryEntry{
+		{Role: "system", Content: verdictPrompt},
+		{Role: "user", Content: review},
+	}
+	answer, err := NewClient(cfg).Chat(history, 0)
+	if err != nil {
+		return VerdictUnknown
+	}
+	return parseVerdict(answer)
 }
