@@ -135,7 +135,7 @@ func Run(opts Options) error {
 		return switchTracking(cur, target, remote)
 	}
 
-	base, err := chooseBase(opts, def, cur, interactive, true)
+	base, err := chooseBase(opts, def, cur, interactive, true, false)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func transferWork(opts CopyOptions, copyMode bool) (copyResult, error) {
 		return copyResult{}, fmt.Errorf("%s", i18n.T("Branch %q already exists", target))
 	}
 
-	base, err := chooseBase(opts.Options, def, cur, interactive, false)
+	base, err := chooseBase(opts.Options, def, cur, interactive, false, true)
 	if err != nil {
 		return copyResult{}, err
 	}
@@ -280,16 +280,31 @@ func printRecent(recent []branch, days int) {
 
 // chooseBase выбирает базовую ветку для новой ветки. Неинтерактивный режим
 // использует --from либо значение по умолчанию без вопросов.
-func chooseBase(opts Options, def, cur string, interactive, preferDevelop bool) (string, error) {
-	names, err := allBranchNames()
-	if err != nil {
-		return "", err
-	}
+// showRelation включает показ отношения текущей ветки к базе.
+func chooseBase(opts Options, def, cur string, interactive, preferDevelop, showRelation bool) (string, error) {
 	if from := strings.TrimSpace(opts.From); from != "" {
+		names, err := allBranchNames()
+		if err != nil {
+			return "", err
+		}
 		if !containsName(names, from) {
 			return "", fmt.Errorf("%s", i18n.T("base branch %q not found", from))
 		}
 		return from, nil
+	}
+	// Обновление origin идёт до чтения списка веток: иначе и список кандидатов,
+	// и отношение веток строились бы по устаревшим ссылкам. Вывод fetch
+	// подавляется, чтобы служебные строки git не засоряли диалог выбора.
+	if interactive {
+		if _, err := gitCapture("remote", "get-url", "origin"); err == nil {
+			if _, err := gitCapture("fetch", "origin"); err != nil {
+				i18n.Yellow("Could not fetch origin: %v", err)
+			}
+		}
+	}
+	names, err := allBranchNames()
+	if err != nil {
+		return "", err
 	}
 	candidates := baseCandidates(names, def)
 	if len(candidates) == 0 {
@@ -298,12 +313,6 @@ func chooseBase(opts Options, def, cur string, interactive, preferDevelop bool) 
 	defBase := defaultBase(def, candidates, preferDevelop)
 	if !interactive {
 		return defBase, nil
-	}
-
-	if _, err := gitCapture("remote", "get-url", "origin"); err == nil {
-		if err := gitStream("fetch", "origin"); err != nil {
-			i18n.Yellow("Could not fetch origin: %v", err)
-		}
 	}
 
 	fmt.Println()
@@ -315,7 +324,10 @@ func chooseBase(opts Options, def, cur string, interactive, preferDevelop bool) 
 		if info, err := predictConflicts(ref); err == nil && info.Count > 0 {
 			conflicts = true
 		}
-		reason := relationText(cur, ref)
+		reason := ""
+		if showRelation {
+			reason = relationText(cur, ref)
+		}
 		switch {
 		case conflicts && reason != "":
 			i18n.Red("%s  %s", label, i18n.T("(conflicts: %s)", reason))
