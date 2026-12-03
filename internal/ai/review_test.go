@@ -281,6 +281,43 @@ func TestRunCodeReview_RejectsTooShortAnswer(t *testing.T) {
 	}
 }
 
+// TestChat_SendsLargeBodyViaStdin проверяет, что тело запроса крупнее
+// MAX_ARG_STRLEN передаётся в curl без потерь. При передаче тела аргументом
+// командной строки такой запрос падал с "argument list too long".
+func TestChat_SendsLargeBodyViaStdin(t *testing.T) {
+	const size = 140 * 1024
+	const tail = "TAIL_MARKER"
+	large := strings.Repeat("a", size) + tail
+
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		body = string(data)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	cfg := &Config{Endpoint: srv.URL, Token: "test-token", Model: "test-model"}
+	if _, err := NewClient(cfg).Chat([]HistoryEntry{{Role: "user", Content: large}}, 0); err != nil {
+		t.Fatalf("Chat() error: %v", err)
+	}
+	var req chatRequest
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("request body must be valid JSON: %v", err)
+	}
+	if len(req.Messages) != 1 {
+		t.Fatalf("expected 1 message, got %d", len(req.Messages))
+	}
+	if req.Messages[0].Content != large {
+		t.Errorf("message content was not delivered intact: got %d characters, want %d",
+			len(req.Messages[0].Content), len(large))
+	}
+}
+
 // TestChat_AcceptsShortAnswer проверяет, что общий Chat не навязывает
 // минимальную длину: порог применяется только в ревью.
 func TestChat_AcceptsShortAnswer(t *testing.T) {

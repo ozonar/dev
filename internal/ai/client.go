@@ -82,8 +82,9 @@ func (c *Client) chat(history []HistoryEntry, temperature float64, minRunes int)
 			c.Endpoint,
 			"-H", "Content-Type: application/json",
 			"-H", "Authorization: Bearer "+c.Token,
-			"-d", string(jsonData),
+			"--data-binary", "@-",
 		)
+		curlCmd.Stdin = bytes.NewReader(jsonData)
 
 		var stdout, stderr bytes.Buffer
 		curlCmd.Stdout = &stdout
