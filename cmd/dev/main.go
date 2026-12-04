@@ -648,12 +648,9 @@ func runPrepare() {
 
 func runInstall(file string, nonInteractive bool) {
 	i18n.Cyan("Installing dev...")
-	err := install.Install(file, install.Options{NonInteractive: nonInteractive})
-	if err != nil {
+	if err := install.Install(file, install.Options{NonInteractive: nonInteractive}); err != nil {
 		i18n.Red("Install failed: %v", err)
-		return
 	}
-	i18n.Green("Installation successful.")
 }
 
 func runVirus(path string) {

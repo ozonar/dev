@@ -267,9 +267,7 @@ func runInstall(file string) {
 	fmt.Println(colors.Cyan("Installing prod..."))
 	if err := install.Install(file, install.Options{}); err != nil {
 		fmt.Println(colors.Red("Install failed: " + err.Error()))
-		return
 	}
-	fmt.Println(colors.Green("Installation successful."))
 }
 
 // runService выполняет команду service: собирает и показывает отчёт о службах,

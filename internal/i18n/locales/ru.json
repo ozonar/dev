@@ -79,7 +79,6 @@
   "Project prepared successfully.": "Проект успешно подготовлен.",
   "Installing dev...": "Установка dev...",
   "Install failed: %v": "Сбой установки: %v",
-  "Installation successful.": "Установка выполнена успешно.",
   "Copying to remote server %s...": "Копирование на удалённый сервер %s...",
   "Virus command failed: %v": "Сбой команды virus: %v",
   "Copy successful.": "Копирование выполнено успешно.",

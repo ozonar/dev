@@ -206,6 +206,6 @@ func Install(sourceFile string, opts Options) error {
 		return fmt.Errorf(i18n.T("could not set executable permissions: %v"), err)
 	}
 
-	i18n.Printf("Installation successful as %s\n", targetPath)
+	i18n.Green("Installation successful as %s", targetPath)
 	return nil
 }
