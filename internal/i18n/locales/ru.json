@@ -348,7 +348,6 @@
   "Project: %s (%s)": "Проект: %s (%s)",
   "Nothing to send. Aborting review.": "Отправлять нечего. Ревью прервано.",
   "Code exceeds %d characters, truncating.": "Код превышает %d символов, обрезается.",
-  "AI review failed: %v": "Сбой AI-ревью: %v",
   "AI review verdict: CRITICAL": "Вердикт AI-ревью: CRITICAL",
   "AI review verdict: OK": "Вердикт AI-ревью: OK",
   "AI review verdict: unknown (the model did not report a verdict)": "Вердикт AI-ревью: неизвестен (модель не сообщила вердикт)",

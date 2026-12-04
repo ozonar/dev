@@ -60,7 +60,7 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 
 	verdict, err := ai.RunCodeReview(text, instruction)
 	if err != nil {
-		return fmt.Errorf(i18n.T("AI review failed: %v"), err)
+		return err
 	}
 
 	switch verdict {

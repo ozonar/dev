@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -1170,7 +1171,9 @@ func runCheckAI(text string) {
 	}
 
 	if err := check.RunAI(info, opts, text); err != nil {
-		i18n.RedErr("AI check failed: %v", err)
+		if !errors.Is(err, check.ErrCriticalFindings) {
+			i18n.RedErr("AI check failed: %v", err)
+		}
 		os.Exit(1)
 	}
 }
