@@ -2,7 +2,6 @@ package check
 
 import (
 	"errors"
-	"strings"
 
 	"dev/internal/detector"
 	"dev/internal/i18n"
@@ -59,8 +58,6 @@ func Run(info *detector.ProjectInfo, opts Options) error {
 		return nil
 	}
 
-	i18n.Green("Detected languages from files: %s", strings.Join(langs, ", "))
-
 	var errs []error
 	for _, lang := range langs {
 		// Версия из детектора применяется только к языку проекта, чтобы
@@ -80,13 +77,13 @@ func Run(info *detector.ProjectInfo, opts Options) error {
 // линтеров (и их вендоров), прогоняет их по файлам scope и выполняет
 // языко-специфичные проверки (php -l, npm run typecheck).
 func runLanguage(language, version string, scope Scope, mode Mode) error {
+	i18n.Green("Language: %s", language)
+
 	manager, programs, err := ensurePrograms(language, version)
 	if err != nil {
 		i18n.Red("Could not prepare %s linters: %v", language, err)
 		return err
 	}
-
-	i18n.Green("Language: %s", language)
 
 	var errs []error
 	for _, prog := range programs {

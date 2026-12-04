@@ -311,7 +311,6 @@
   "Scope: %s (all files)": "Объём: %s (весь код)",
   "Mode: %s": "Режим: %s",
   "No files with supported extensions found in scope. Nothing to check.": "В выбранном объёме нет файлов с поддерживаемыми расширениями. Проверять нечего.",
-  "Detected languages from files: %s": "Определены языки по файлам: %s",
   "Checks for %s failed: %v": "Проверки для %s завершились ошибкой: %v",
   "Language: %s": "Язык: %s",
   "No files for %s in scope. Skipping.": "Нет файлов для %s в объёме. Пропуск.",
