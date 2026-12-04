@@ -1,17 +1,16 @@
 package release
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"dev/internal/common"
+	"dev/internal/prompt"
 )
 
 // defaultReleasePrefix — префикс имени папки релиза по умолчанию.
@@ -218,25 +217,12 @@ func CurrentRelease(cfg *Release) (string, bool) {
 	return filepath.Base(target), true
 }
 
-// SelectIndex выводит prompt и читает номер выбора в диапазоне [1..count].
+// SelectIndex выводит label и читает номер выбора в диапазоне [1..count].
 // Пустой ввод означает выбор первого элемента (индекс 0).
-func SelectIndex(in io.Reader, out io.Writer, prompt string, count int) (int, error) {
-	if count <= 0 {
-		return 0, fmt.Errorf("nothing to select")
-	}
-	fmt.Fprintf(out, "%s [1]: ", prompt)
-	reader := bufio.NewReader(in)
-	line, err := reader.ReadString('\n')
-	if err != nil && line == "" {
+func SelectIndex(in io.Reader, out io.Writer, label string, count int) (int, error) {
+	n, err := prompt.Select(in, out, label+" [1]: ", count)
+	if err != nil {
 		return 0, err
-	}
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(line)
-	if err != nil || n < 1 || n > count {
-		return 0, fmt.Errorf("invalid selection %q: expected 1..%d", line, count)
 	}
 	return n - 1, nil
 }

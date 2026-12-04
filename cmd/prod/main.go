@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"dev/internal/colors"
 	"dev/internal/install"
 	"dev/internal/prod"
+	"dev/internal/prompt"
 	"dev/internal/release"
 	"dev/internal/update"
 	"dev/internal/virus"
@@ -289,16 +289,12 @@ func offerServiceLogs(rep *prod.ServiceReport) {
 	if len(problems) == 0 {
 		return
 	}
-	reader := bufio.NewReader(os.Stdin)
 	fmt.Println(colors.Gray("=============================================="))
 	fmt.Println("Show logs?")
 	for i, name := range problems {
 		fmt.Printf("  %d. %s\n", i+1, name)
 	}
-	fmt.Print(colors.Cyan("Select [0 to exit]: "))
-
-	line, _ := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
+	line := prompt.Line(os.Stdin, os.Stdout, colors.Cyan("Select: "))
 	if line == "" {
 		return
 	}
@@ -344,15 +340,11 @@ func runDetail() {
 
 // offerAnalysis показывает меню выбора: cascading failure / llm report.
 func offerAnalysis(rep *prod.Report) {
-	reader := bufio.NewReader(os.Stdin)
 	fmt.Println(colors.Gray("=============================================="))
 	fmt.Println("Select next step:")
 	fmt.Println("  1. Cascading failure (build causal chain)")
 	fmt.Println("  2. LLM report (send data to AI)")
-	fmt.Print(colors.Cyan("Select [1]: "))
-
-	line, _ := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
+	line := prompt.Line(os.Stdin, os.Stdout, colors.Cyan("Select [1]: "))
 	if line == "" {
 		line = "1"
 	}
@@ -453,11 +445,7 @@ func confirmImportant(cfg *release.Config, t release.Target) bool {
 		return true
 	}
 	fmt.Println(colors.Yellow("Important target selected: " + cfg.TargetLabel(t)))
-	fmt.Print("Are you really sure you want to switch? [y/N]: ")
-	reader := bufio.NewReader(os.Stdin)
-	line, _ := reader.ReadString('\n')
-	line = strings.ToLower(strings.TrimSpace(line))
-	return line == "y" || line == "yes"
+	return prompt.Confirm(os.Stdin, os.Stdout, "Are you really sure you want to switch? [y/N]: ", false)
 }
 
 // runReleasePrepare выполняет команду prod release prepare [target]:

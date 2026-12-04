@@ -1,7 +1,6 @@
 package curl
 
 import (
-	"bufio"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 
 	"github.com/fatih/color"
 )
@@ -63,7 +63,7 @@ func Run(rawURL, method string) error {
 	if err != nil {
 		return fmt.Errorf(i18n.T("request execution failed: %v"), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	elapsed := time.Since(start)
 
@@ -75,8 +75,8 @@ func Run(rawURL, method string) error {
 
 	// Выводим статус
 	statusColor := colorForStatus(resp.StatusCode)
-	statusColor.Printf("%s %s\n", method, rawURL)
-	statusColor.Printf("%s\n", i18n.T("Status: %s", resp.Status))
+	_, _ = statusColor.Printf("%s %s\n", method, rawURL)
+	_, _ = statusColor.Printf("%s\n", i18n.T("Status: %s", resp.Status))
 	i18n.Printf("Duration: %v\n", elapsed)
 	i18n.Printf("Content-Length: %d bytes\n", len(bodyBytes))
 	fmt.Println()
@@ -87,12 +87,8 @@ func Run(rawURL, method string) error {
 
 // askUser спрашивает, показать вывод или сохранить в файл
 func askUser(rawURL, host string, body []byte) error {
-	reader := bufio.NewReader(os.Stdin)
-
 	for {
-		fmt.Print(i18n.T("1. Show output\n2. Save to file\nChoose [1/2]: "))
-		input, _ := reader.ReadString('\n')
-		input = strings.TrimSpace(input)
+		input := prompt.Line(os.Stdin, os.Stdout, i18n.T("1. Show output\n2. Save to file\nChoose [1/2]: "))
 
 		switch input {
 		case "1", "":
@@ -116,11 +112,7 @@ func saveToFile(host string, body []byte) error {
 
 	// Проверяем, существует ли файл
 	if _, err := os.Stat(filename); err == nil {
-		reader := bufio.NewReader(os.Stdin)
-		i18n.Printf("File %s already exists. Overwrite? [y/N]: ", filename)
-		input, _ := reader.ReadString('\n')
-		input = strings.TrimSpace(strings.ToLower(input))
-		if input != "y" && input != "yes" {
+		if !prompt.Confirm(os.Stdin, os.Stdout, i18n.T("File %s already exists. Overwrite? [y/N]: ", filename), false) {
 			i18n.Yellow("Skipped.")
 			return nil
 		}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"strconv"
@@ -24,6 +23,7 @@ import (
 	"dev/internal/migrate"
 	"dev/internal/port"
 	"dev/internal/prepare"
+	"dev/internal/prompt"
 	"dev/internal/recipe"
 	"dev/internal/run"
 	"dev/internal/unit"
@@ -581,11 +581,8 @@ func runLogs() {
 		}
 	}
 
-	i18n.Printf("\nSelect log number to open in lnav (or 0 to exit): ")
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
-	if input == "" || input == "0" {
+	input := prompt.Line(os.Stdin, os.Stdout, i18n.T("\nSelect log number to open: "))
+	if input == "" {
 		return
 	}
 	idx, err := strconv.Atoi(input)

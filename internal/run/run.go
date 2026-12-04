@@ -1,7 +1,6 @@
 package run
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"dev/internal/common"
 	"dev/internal/i18n"
 	"dev/internal/port"
+	"dev/internal/prompt"
 	"dev/internal/toolchain"
 
 	"github.com/fatih/color"
@@ -224,10 +224,7 @@ func chooseNpmScript(pkgPath string) (string, error) {
 		for i, name := range names {
 			fmt.Printf("  %d) %s\n", i+1, name)
 		}
-		i18n.Printf("Select number to run [%d]: ", defaultIdx+1)
-		reader := bufio.NewReader(os.Stdin)
-		input, _ := reader.ReadString('\n')
-		input = strings.TrimSpace(input)
+		input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Select number to run [%d]: ", defaultIdx+1))
 		if input != "" {
 			if n, err := strconv.Atoi(input); err == nil && n >= 1 && n <= len(names) {
 				defaultIdx = n - 1

@@ -1,15 +1,14 @@
 package prod
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"dev/internal/colors"
 	"dev/internal/logs"
+	"dev/internal/prompt"
 )
 
 // logMenuItem — пункт верхнего уровня меню логов.
@@ -25,8 +24,6 @@ type logMenuItem struct {
 func RunLogs() {
 	cwd, _ := os.Getwd()
 	rep := CollectServices(6 * time.Hour)
-	// Единый reader на всё меню: отдельные reader'ы теряют забуференный ввод.
-	reader := bufio.NewReader(os.Stdin)
 
 	// Пункты меню: текущая папка, затем пользовательские, затем core службы.
 	items := []logMenuItem{{label: "Current folder (" + cwd + ")", kind: "folder"}}
@@ -54,31 +51,24 @@ func RunLogs() {
 		fmt.Printf("  %d) %s\n", i+1, it.label)
 	}
 
-	fmt.Print(colors.Cyan("Select [1]: "))
-	line, _ := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
-	idx := 1
-	if line != "" {
-		n, err := strconv.Atoi(line)
-		if err != nil || n < 1 || n > len(items) {
-			fmt.Println(colors.Red("Invalid selection"))
-			return
-		}
-		idx = n
+	idx, err := prompt.Select(os.Stdin, os.Stdout, colors.Cyan("Select [1]: "), len(items))
+	if err != nil {
+		fmt.Println(colors.Red("Invalid selection"))
+		return
 	}
 
 	sel := items[idx-1]
 	switch sel.kind {
 	case "folder":
-		openFolderLogs(cwd, reader)
+		openFolderLogs(cwd)
 	default:
-		openServiceLogs(*sel.svc, reader)
+		openServiceLogs(*sel.svc)
 	}
 }
 
 // openFolderLogs ищет логи в текущей папке (через dev logs) и открывает
 // выбранный источник.
-func openFolderLogs(cwd string, reader *bufio.Reader) {
+func openFolderLogs(cwd string) {
 	entries, err := logs.FindLogs(cwd)
 	if err != nil {
 		fmt.Println(colors.Red("Error finding logs: " + err.Error()))
@@ -92,10 +82,8 @@ func openFolderLogs(cwd string, reader *bufio.Reader) {
 	for i, e := range entries {
 		fmt.Printf("  %d) %s\n", i+1, logEntryLabel(e))
 	}
-	fmt.Print(colors.Cyan("Select (or 0 to exit): "))
-	line, _ := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
-	if line == "" || line == "0" {
+	line := prompt.Line(os.Stdin, os.Stdout, colors.Cyan("Select: "))
+	if line == "" {
 		return
 	}
 	idx, err := strconv.Atoi(line)
@@ -108,7 +96,7 @@ func openFolderLogs(cwd string, reader *bufio.Reader) {
 
 // openServiceLogs показывает под-список логов службы: journalctl (дефолт 1)
 // плюс найденные файлы. Если файлов нет — открывает journal сразу.
-func openServiceLogs(s ServiceInfo, reader *bufio.Reader) {
+func openServiceLogs(s ServiceInfo) {
 	entries := ServiceLogSources(s)
 	if len(entries) == 0 {
 		fmt.Println(colors.Yellow("No log sources found for " + s.Name + "."))
@@ -122,19 +110,12 @@ func openServiceLogs(s ServiceInfo, reader *bufio.Reader) {
 	for i, e := range entries {
 		fmt.Printf("  %d) %s\n", i+1, logEntryLabel(e))
 	}
-	fmt.Print(colors.Cyan("Select [1]: "))
-	line, _ := reader.ReadString('\n')
-	line = strings.TrimSpace(line)
-	idx := 1
-	if line != "" {
-		n, err := strconv.Atoi(line)
-		if err != nil || n < 1 || n > len(entries) {
-			fmt.Println(colors.Red("Invalid selection"))
-			return
-		}
-		idx = n
+	n, err := prompt.Select(os.Stdin, os.Stdout, colors.Cyan("Select [1]: "), len(entries))
+	if err != nil {
+		fmt.Println(colors.Red("Invalid selection"))
+		return
 	}
-	openLogEntry(entries[idx-1])
+	openLogEntry(entries[n-1])
 }
 
 // logEntryLabel возвращает подпись источника логов для меню.

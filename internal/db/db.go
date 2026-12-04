@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bufio"
 	"database/sql"
 	"fmt"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 
 	"dev/internal/detector"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 
 	"github.com/fatih/color"
 
@@ -67,14 +67,9 @@ func Run() error {
 
 	// Database selection (even if only one)
 	fmt.Println()
-	i18n.Printf("Select database (default 1): ")
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
+	input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Select database [1]: "))
 	selectedIndex := 0
-	if input == "" {
-		selectedIndex = 0
-	} else {
+	if input != "" {
 		idx, err := strconv.Atoi(input)
 		if err != nil || idx < 1 || idx > len(databases) {
 			i18n.Red("Invalid choice, using first database.")
@@ -122,10 +117,8 @@ func Run() error {
 		}
 
 		fmt.Println()
-		i18n.Printf("Select table (0 to exit): ")
-		input, _ := reader.ReadString('\n')
-		input = strings.TrimSpace(input)
-		if input == "0" {
+		input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Select table: "))
+		if input == "" {
 			i18n.Yellow("Exiting.")
 			return nil
 		}
@@ -162,10 +155,7 @@ func Run() error {
 
 		// Ask to show recent values
 		fmt.Println()
-		i18n.Printf("Show latest values? (Y/n): ")
-		input, _ = reader.ReadString('\n')
-		input = strings.TrimSpace(input)
-		if strings.ToLower(input) == "n" || strings.ToLower(input) == "no" {
+		if !prompt.Confirm(os.Stdin, os.Stdout, i18n.T("Show latest values? [Y/n]: "), true) {
 			i18n.Yellow("Skipping data.")
 			continue
 		}
@@ -239,8 +229,7 @@ func Run() error {
 			fmt.Println(line)
 		}
 		fmt.Println()
-		i18n.Printf("Press Enter to continue...")
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		prompt.Line(os.Stdin, os.Stdout, i18n.T("Press Enter to continue..."))
 	}
 }
 

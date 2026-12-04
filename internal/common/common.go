@@ -1,20 +1,18 @@
 package common
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 )
 
 // SkipDirs — список директорий, которые нужно пропускать при рекурсивном обходе,
@@ -299,39 +297,9 @@ func promptGoTarget(dirs []string, promptMsgid string) (string, error) {
 	for i, d := range dirs {
 		fmt.Printf("  %d) %s\n", i+1, d)
 	}
-	i18n.Printf(promptMsgid)
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
-	if input == "" {
-		return dirs[0], nil
-	}
-	idx, err := strconv.Atoi(input)
-	if err != nil || idx < 1 || idx > len(dirs) {
+	idx, err := prompt.Select(os.Stdin, os.Stdout, i18n.T(promptMsgid), len(dirs))
+	if err != nil {
 		return "", errors.New(i18n.T("invalid selection"))
 	}
 	return dirs[idx-1], nil
-}
-
-// ReadLine читает одну строку из in посимвольно, не буферизуя последующий
-// ввод: после возврата в in не остаётся прочитанных, но не использованных
-// байтов. ok=false, если ввод закончился, не дав ни одного байта.
-func ReadLine(in io.Reader) (string, bool) {
-	var b strings.Builder
-	buf := make([]byte, 1)
-	got := false
-	for {
-		n, err := in.Read(buf)
-		if n > 0 {
-			got = true
-			if buf[0] == '\n' {
-				break
-			}
-			b.WriteByte(buf[0])
-		}
-		if err != nil {
-			break
-		}
-	}
-	return b.String(), got
 }

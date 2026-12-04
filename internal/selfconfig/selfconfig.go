@@ -4,7 +4,6 @@
 package selfconfig
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +12,7 @@ import (
 
 	"dev/internal/common"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 )
 
 const (
@@ -214,12 +214,8 @@ func Edit() error {
 
 // InteractiveEdit спрашивает пользователя и открывает редактор.
 func InteractiveEdit() error {
-	reader := bufio.NewReader(os.Stdin)
 	i18n.Yellow("Config file not found or incomplete at %s", resolveConfigPath())
-	i18n.Printf("Open config in editor? [Y/n]: ")
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(strings.ToLower(input))
-	if input == "n" || input == "no" {
+	if !prompt.Confirm(os.Stdin, os.Stdout, i18n.T("Open config in editor? [Y/n]: "), true) {
 		return errors.New(i18n.T("config required"))
 	}
 	return Edit()

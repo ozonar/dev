@@ -1,7 +1,6 @@
 package install
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 
 	"dev/internal/i18n"
 	"dev/internal/procfs"
+	"dev/internal/prompt"
 )
 
 // checkPathDirs возвращает список директорий для выбора установки.
@@ -116,16 +116,8 @@ func chooseInstallDir(nonInteractive bool) (string, error) {
 	for i, dir := range candidates {
 		fmt.Printf("%d. %s\n", i+1, dir)
 	}
-	i18n.Printf("Selection (1): ")
-
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
-	if input == "" {
-		input = "1"
-	}
-	idx := 0
-	if n, err := fmt.Sscanf(input, "%d", &idx); err != nil || n != 1 || idx < 1 || idx > len(candidates) {
+	idx, err := prompt.Select(os.Stdin, os.Stdout, i18n.T("Selection [1]: "), len(candidates))
+	if err != nil {
 		return "", errors.New(i18n.T("invalid selection"))
 	}
 	return candidates[idx-1], nil

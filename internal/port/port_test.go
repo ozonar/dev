@@ -46,7 +46,7 @@ func startHelperServer(t *testing.T, port int) *exec.Cmd {
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond)
 		if err == nil {
-			conn.Close()
+			_ = conn.Close()
 			return cmd
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -63,7 +63,7 @@ func getFreePort(t *testing.T) int {
 		t.Fatalf("не удалось получить свободный порт: %v", err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	_ = l.Close()
 	return port
 }
 

@@ -19,6 +19,7 @@ import (
 	"dev/internal/common"
 	"dev/internal/compose"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 )
 
 // ActionStatus представляет статус действия
@@ -59,17 +60,12 @@ func PrepareProject(framework, language string) error {
 		return nil
 	}
 
-	reader := bufio.NewReader(os.Stdin)
-
 	for {
 		printActions(actions)
 
 		fmt.Println()
-		i18n.Printf("Enter action number to run (or 0/q to exit): ")
-		input, _ := reader.ReadString('\n')
-		input = strings.TrimSpace(input)
-
-		if input == "0" || input == "" {
+		input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Enter action number to run: "))
+		if input == "" {
 			break
 		}
 
@@ -491,11 +487,11 @@ func setCachePermissions(dirs []string) error {
 			if err := os.Chmod(dir, 0777); err != nil {
 				return fmt.Errorf(i18n.T("failed to chmod %s: %v"), dir, err)
 			}
-			common.WalkWithExclusions(dir, func(path string, info os.FileInfo, err error) error {
+			_ = common.WalkWithExclusions(dir, func(path string, info os.FileInfo, err error) error {
 				if err != nil {
 					return nil
 				}
-				os.Chmod(path, 0777)
+				_ = os.Chmod(path, 0777)
 				return nil
 			}, nil)
 			i18n.Printf("  Set 777 on %s\n", dir)
@@ -692,7 +688,7 @@ func mergeEnvFile(target, source string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	// Перед добавлением гарантируем наличие перевода строки
 	if info.Size() > 0 {
 		if _, err := f.WriteString("\n"); err != nil {
@@ -712,7 +708,7 @@ func mergeEnvFile(target, source string) error {
 func findGenericCacheDirs() []string {
 	var dirs []string
 
-	common.WalkWithExclusions(".", func(path string, info os.FileInfo, err error) error {
+	_ = common.WalkWithExclusions(".", func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
 		}

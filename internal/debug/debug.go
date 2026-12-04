@@ -11,7 +11,6 @@
 package debug
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"dev/internal/common"
 	"dev/internal/i18n"
 	"dev/internal/port"
+	"dev/internal/prompt"
 	"dev/internal/run"
 	"dev/internal/toolchain"
 )
@@ -120,10 +120,7 @@ func chooseMain(mainFiles []string) string {
 	for i, f := range mainFiles {
 		fmt.Printf("  %d) %s\n", i+1, f)
 	}
-	i18n.Printf("Select number to debug [1]: ")
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
+	input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Select number to debug [1]: "))
 	if input == "" {
 		i18n.Printf("Debugging %s\n", mainFiles[0])
 		return mainFiles[0]

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"dev/internal/common"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 )
 
 const (
@@ -81,27 +81,20 @@ func ParseCopyChanges(s string) (CopyChanges, error) {
 // незакоммиченную работу в стэш и возвращая ранее отложенную.
 func Run(opts Options) error {
 	opts = withDefaults(opts)
-	if !isGitRepo() {
-		return fmt.Errorf("%s", i18n.T("not a git repository"))
-	}
-	cur, err := currentBranch()
+	ctx, err := repoContext()
 	if err != nil {
 		return err
 	}
-	def, err := defaultBranch()
-	if err != nil {
-		return err
-	}
+	cur, def := ctx.Current, ctx.Default
 
 	target := strings.TrimSpace(opts.Branch)
 	interactive := target == ""
 	fromList := false
 	if interactive {
-		locals, err := listLocalBranches()
+		recent, err := recentFor(def, cur, opts.Days)
 		if err != nil {
 			return err
 		}
-		recent := recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
 		target, fromList, err = promptTarget(recent, opts.Days, opts.In)
 		if err != nil {
 			return err
@@ -165,26 +158,19 @@ func RunMove(opts MoveOptions) error {
 // copyMode включает копирование: изменения сохраняются и в стэше новой ветки.
 func transferWork(opts CopyOptions, copyMode bool) (copyResult, error) {
 	opts.Options = withDefaults(opts.Options)
-	if !isGitRepo() {
-		return copyResult{}, fmt.Errorf("%s", i18n.T("not a git repository"))
-	}
-	cur, err := currentBranch()
+	ctx, err := repoContext()
 	if err != nil {
 		return copyResult{}, err
 	}
-	def, err := defaultBranch()
-	if err != nil {
-		return copyResult{}, err
-	}
+	cur, def := ctx.Current, ctx.Default
 
 	target := strings.TrimSpace(opts.Branch)
 	interactive := target == ""
 	if interactive {
-		locals, err := listLocalBranches()
+		recent, err := recentFor(def, cur, opts.Days)
 		if err != nil {
 			return copyResult{}, err
 		}
-		recent := recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -opts.Days), recentLimit)
 		printRecent(recent, opts.Days)
 		target = promptLine(opts.In, "New branch name: ")
 		if target == "" {
@@ -238,6 +224,39 @@ func withDefaults(opts Options) Options {
 		opts.In = os.Stdin
 	}
 	return opts
+}
+
+// gitContext — общее состояние репозитория для сценариев flow.
+type gitContext struct {
+	Current string
+	Default string
+}
+
+// repoContext проверяет, что текущая директория — рабочий каталог git, и
+// возвращает текущую и базовую ветки. Единая точка входа для сценариев,
+// которым нужны эти данные до начала работы.
+func repoContext() (gitContext, error) {
+	if !isGitRepo() {
+		return gitContext{}, fmt.Errorf("%s", i18n.T("not a git repository"))
+	}
+	cur, err := currentBranch()
+	if err != nil {
+		return gitContext{}, err
+	}
+	def, err := defaultBranch()
+	if err != nil {
+		return gitContext{}, err
+	}
+	return gitContext{Current: cur, Default: def}, nil
+}
+
+// recentFor возвращает недавние локальные ветки за последние days дней.
+func recentFor(def, cur string, days int) ([]branch, error) {
+	locals, err := listLocalBranches()
+	if err != nil {
+		return nil, err
+	}
+	return recentBranches(locals, def, cur, time.Now().AddDate(0, 0, -days), recentLimit), nil
 }
 
 // promptTarget показывает список веток и читает номер или имя.
@@ -378,7 +397,7 @@ func promptChanges(in io.Reader) (CopyChanges, error) {
 // promptLine печатает подсказку и читает строку ввода.
 func promptLine(in io.Reader, msgid string, args ...interface{}) string {
 	i18n.Printf(msgid, args...)
-	line, _ := common.ReadLine(in)
+	line, _ := prompt.ReadLine(in)
 	return strings.TrimSpace(line)
 }
 

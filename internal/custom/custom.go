@@ -23,6 +23,7 @@ import (
 
 	"dev/internal/common"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 	"dev/internal/selfconfig"
 
 	"github.com/fatih/color"
@@ -341,16 +342,16 @@ func promptParam(param Param, in io.Reader) (string, error) {
 	if in == nil {
 		in = os.Stdin
 	}
-	prompt := param.Name
+	label := param.Name
 	if param.Description != "" {
-		prompt += " — " + param.Description
+		label += " — " + param.Description
 	}
 	if param.Default != "" {
-		prompt += " [" + param.Default + "]"
+		label += " [" + param.Default + "]"
 	}
 	for {
-		i18n.Printf("%s: ", prompt)
-		line, ok := common.ReadLine(in)
+		i18n.Printf("%s: ", label)
+		line, ok := prompt.ReadLine(in)
 		if !ok {
 			return "", fmt.Errorf(i18n.T("parameter %q is required but no value was provided"), param.Name)
 		}

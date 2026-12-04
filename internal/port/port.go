@@ -1,7 +1,6 @@
 package port
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +9,7 @@ import (
 
 	"dev/internal/i18n"
 	"dev/internal/procfs"
+	"dev/internal/prompt"
 
 	"github.com/fatih/color"
 )
@@ -65,11 +65,7 @@ func EnsureFree(portNum int) error {
 	if info != "" {
 		fmt.Println(info)
 	}
-	i18n.Printf("Do you want to kill the process using port %d? [Y/n]: ", portNum)
-
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
+	input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Do you want to kill the process using port %d? [Y/n]: ", portNum))
 	if strings.EqualFold(input, "n") || strings.EqualFold(input, "no") {
 		return fmt.Errorf(i18n.T("port %d is already in use"), portNum)
 	}
@@ -124,11 +120,7 @@ func CheckPort(addr string) error {
 	fmt.Println()
 	i18n.Printf("1. Kill the process occupying the port\n")
 	i18n.Printf("2. Run nmap\n")
-	i18n.Printf("Choose (default 1): ")
-
-	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
-	input = strings.TrimSpace(input)
+	input := prompt.Line(os.Stdin, os.Stdout, i18n.T("Choose [1]: "))
 
 	switch input {
 	case "", "1":

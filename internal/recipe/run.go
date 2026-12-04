@@ -6,10 +6,10 @@ import (
 	"os"
 	"strings"
 
-	"dev/internal/common"
 	"dev/internal/custom"
 	"dev/internal/detector"
 	"dev/internal/i18n"
+	"dev/internal/prompt"
 )
 
 // Run выполняет сценарий команды dev recipe.
@@ -87,7 +87,7 @@ func confirm(in io.Reader) bool {
 // readLine читает одну строку посимвольно, не буферизуя последующий ввод:
 // интерактивный рецепт должен получить свой stdin целиком.
 func readLine(in io.Reader) string {
-	line, _ := common.ReadLine(in)
+	line, _ := prompt.ReadLine(in)
 	return line
 }
 
