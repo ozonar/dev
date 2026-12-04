@@ -365,25 +365,20 @@ func ScopeChanged() Scope {
 }
 
 // ScopeCommits возвращает объём "изменённый код + N последних коммитов".
-func ScopeCommits(n int) Scope {
-	if n <= 0 {
-		n = 1
-	}
-	return buildScope(scopeOption{kind: scopeKindFromCommits(n)})
-}
-
-// scopeKindFromCommits возвращает вид объёма для N коммитов.
-func scopeKindFromCommits(n int) scopeKind {
+// выбор одного коммита: иначе проверялся бы не тот объём (fail-closed).
+func ScopeCommits(n int) (Scope, error) {
+	var kind scopeKind
 	switch n {
 	case 1:
-		return scopeCommit1
+		kind = scopeCommit1
 	case 2:
-		return scopeCommit2
+		kind = scopeCommit2
 	case 3:
-		return scopeCommit3
+		kind = scopeCommit3
 	default:
-		return scopeCommit1
+		return Scope{}, fmt.Errorf(i18n.T("unsupported commit count %d: expected 1 to 3"), n)
 	}
+	return buildScope(scopeOption{kind: kind}), nil
 }
 
 // ScopeDiff возвращает объём "разница текущей ветки с branch".

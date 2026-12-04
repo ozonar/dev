@@ -269,8 +269,15 @@ func TestScopeConstructors(t *testing.T) {
 	if s := ScopeAll(); s.Name != "all code" {
 		t.Errorf("ScopeAll name = %q", s.Name)
 	}
-	if s := ScopeCommits(2); !strings.Contains(s.Name, "2 commits") {
+	s, err := ScopeCommits(2)
+	if err != nil {
+		t.Fatalf("ScopeCommits(2) error: %v", err)
+	}
+	if !strings.Contains(s.Name, "2 commits") {
 		t.Errorf("ScopeCommits(2) name = %q", s.Name)
+	}
+	if _, err := ScopeCommits(4); err == nil {
+		t.Error("ScopeCommits(4) должен возвращать ошибку, а не молча брать 1 коммит")
 	}
 }
 

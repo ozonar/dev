@@ -1183,7 +1183,10 @@ func applyCheckScopeFlags(opts *check.Options) error {
 		s := check.ScopeAll()
 		opts.Scope = &s
 	case checkCommit > 0:
-		s := check.ScopeCommits(checkCommit)
+		s, err := check.ScopeCommits(checkCommit)
+		if err != nil {
+			return err
+		}
 		opts.Scope = &s
 	case checkBranch != "":
 		s, err := check.ScopeDiff(checkBranch)
