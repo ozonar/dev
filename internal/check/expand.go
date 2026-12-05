@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"dev/internal/ai"
+	"dev/internal/detector"
 )
 
 // regionMergeGap — максимальное количество строк между изменёнными строками,
@@ -55,16 +56,23 @@ type functionBlock struct {
 }
 
 // expandChangesToFunctions дополняет текст изменений целыми функциями вокруг
-// изменённых строк в пределах бюджета. Базовый текст изменений сохраняется:
-// сначала он сам укладывается в бюджет, а остаток распределяется между
-// функциями. Возвращает итоговый текст и количество добавленных функций.
+// изменённых строк в пределах бюджета. Если базовый текст изменений не
+// укладывается в бюджет, diff последовательно сокращается (см.
+// reduceDiffToBudget), а остаток бюджета распределяется между функциями.
+// Возвращает итоговый текст и количество добавленных функций.
 // Если текст не является unified diff, расширять нечего — возвращается он сам.
 func expandChangesToFunctions(changes string, budget int) (string, int) {
+	isDiff := strings.Contains(changes, "@@ ")
 	base := changes
 	if len([]rune(base)) > budget {
-		base = ai.ClampToChars(base, budget)
+		if isDiff {
+			base = reduceDiffToBudget(base, budget)
+		}
+		if len([]rune(base)) > budget {
+			base = ai.ClampToChars(base, budget)
+		}
 	}
-	if !strings.Contains(changes, "@@ ") {
+	if !isDiff {
 		return base, 0
 	}
 
@@ -97,6 +105,149 @@ func expandChangesToFunctions(changes string, budget int) (string, int) {
 	}
 
 	return sb.String(), added
+}
+
+// reduceDiffToBudget последовательно сокращает unified diff, проверяя после
+// каждого шага, уложился ли он в бюджет. Шаги идут от наименее болезненного
+// к наиболее агрессивному: удаление не кодовых файлов, контекстных строк,
+// строк удалений, образующих замены, и, наконец, всех строк удалений.
+func reduceDiffToBudget(diff string, budget int) string {
+	steps := []func(string) string{
+		dropNonCodeFiles,
+		dropContextLines,
+		dropEditedRemovedLines,
+		dropRemovedLines,
+	}
+	for _, step := range steps {
+		diff = step(diff)
+		if len([]rune(diff)) <= budget {
+			break
+		}
+	}
+	return diff
+}
+
+// dropNonCodeFiles удаляет из diff целые секции файлов, которые не являются
+// исходным кодом (например .md, .json). Файл считается кодовым, если для его
+// расширения существует линтер (detector.LintLanguageByExtension).
+func dropNonCodeFiles(diff string) string {
+	lines := strings.Split(diff, "\n")
+	var out, section []string
+	flush := func() {
+		if len(section) > 0 && sectionHasCodeFile(section) {
+			out = append(out, section...)
+		}
+		section = nil
+	}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "diff --git ") {
+			flush()
+		}
+		section = append(section, line)
+	}
+	flush()
+	return strings.Join(out, "\n")
+}
+
+// sectionHasCodeFile сообщает, содержит ли секция diff кодовый файл. Путь
+// берётся из заголовка '+++ '. Секция без заголовка считается кодовой, чтобы
+// не потерять данные, которые невозможно классифицировать.
+func sectionHasCodeFile(lines []string) bool {
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "+++ ") {
+			continue
+		}
+		path := parseDiffPath(strings.TrimPrefix(line, "+++ "))
+		// Пустой путь — /dev/null, то есть удалённый файл: кода в нём нет.
+		return path != "" && isCodePath(path)
+	}
+	return true
+}
+
+// isCodePath сообщает, что файл с таким путём является исходным кодом.
+func isCodePath(path string) bool {
+	_, ok := detector.LintLanguageByExtension(filepath.Ext(path))
+	return ok
+}
+
+// dropContextLines удаляет из diff контекстные строки (начинающиеся
+// с пробела). Заголовки diff/hunk и строки изменений сохраняются.
+func dropContextLines(diff string) string {
+	lines := strings.Split(diff, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.HasPrefix(line, " ") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// dropEditedRemovedLines удаляет строки удалений, образующие замены: серия
+// подряд идущих удалений считается заменой, если сразу за ней идут
+// добавления. Чистые удаления (без добавлений следом) сохраняются.
+func dropEditedRemovedLines(diff string) string {
+	lines := strings.Split(diff, "\n")
+	out := make([]string, 0, len(lines))
+	for i := 0; i < len(lines); {
+		if !isChangeLine(lines[i]) {
+			out = append(out, lines[i])
+			i++
+			continue
+		}
+		// Конец непрерывного блока строк изменений.
+		j := i
+		for j < len(lines) && isChangeLine(lines[j]) {
+			j++
+		}
+		for k := i; k < j; {
+			if !strings.HasPrefix(lines[k], "-") {
+				out = append(out, lines[k])
+				k++
+				continue
+			}
+			// Конец серии подряд идущих удалений.
+			e := k
+			for e < j && strings.HasPrefix(lines[e], "-") {
+				e++
+			}
+			// Если сразу за серией идут добавления — это замена, удаления
+			// пропускаем. Иначе сохраняем их как чистое удаление.
+			if e < j && strings.HasPrefix(lines[e], "+") {
+				k = e
+				continue
+			}
+			out = append(out, lines[k:e]...)
+			k = e
+		}
+		i = j
+	}
+	return strings.Join(out, "\n")
+}
+
+// isChangeLine сообщает, что строка diff является изменением (удалением или
+// добавлением), а не заголовком файла '--- '/'+++ '.
+func isChangeLine(line string) bool {
+	if strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") {
+		return false
+	}
+	return strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
+}
+
+// dropRemovedLines удаляет все строки удалений (начинающиеся с '-'), кроме
+// заголовков файлов '--- '. Добавленные строки, контекст и заголовки
+// diff/hunk сохраняются.
+func dropRemovedLines(diff string) string {
+	lines := strings.Split(diff, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "--- ") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }
 
 // parseChangedLines разбирает unified diff и возвращает изменённые файлы

@@ -181,6 +181,127 @@ func TestExpandChangesToFunctionsNonDiff(t *testing.T) {
 	}
 }
 
+// TestDropNonCodeFiles проверяет, что секции diff с не кодовыми файлами
+// (например .md) удаляются целиком, а секции с кодом остаются.
+func TestDropNonCodeFiles(t *testing.T) {
+	diff := "diff --git a/main.go b/main.go\n" +
+		"--- a/main.go\n" +
+		"+++ b/main.go\n" +
+		"@@ -1 +1 @@\n" +
+		"-old\n" +
+		"+new\n" +
+		"diff --git a/README.md b/README.md\n" +
+		"--- a/README.md\n" +
+		"+++ b/README.md\n" +
+		"@@ -1 +1 @@\n" +
+		"-doc\n" +
+		"+docs\n"
+
+	got := dropNonCodeFiles(diff)
+	if !strings.Contains(got, "main.go") {
+		t.Errorf("code file must be kept:\n%s", got)
+	}
+	if strings.Contains(got, "README.md") {
+		t.Errorf("non-code file must be dropped:\n%s", got)
+	}
+}
+
+// TestDropContextLines проверяет, что контекстные строки diff удаляются,
+// а заголовки и строки изменений сохраняются.
+func TestDropContextLines(t *testing.T) {
+	diff := "diff --git a/main.go b/main.go\n" +
+		"--- a/main.go\n" +
+		"+++ b/main.go\n" +
+		"@@ -1,3 +1,3 @@\n" +
+		" context\n" +
+		"-old\n" +
+		"+new\n" +
+		" tail\n"
+
+	got := dropContextLines(diff)
+	if strings.Contains(got, " context") || strings.Contains(got, " tail") {
+		t.Errorf("context lines must be dropped:\n%s", got)
+	}
+	for _, want := range []string{"--- a/main.go", "+++ b/main.go", "@@ -1,3 +1,3 @@", "-old", "+new"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dropContextLines must keep %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestDropEditedRemovedLines проверяет, что строки удалений рядом с
+// добавлениями (замены) удаляются, а чистые удаления сохраняются.
+func TestDropEditedRemovedLines(t *testing.T) {
+	diff := "diff --git a/main.go b/main.go\n" +
+		"--- a/main.go\n" +
+		"+++ b/main.go\n" +
+		"@@ -1,4 +1,3 @@\n" +
+		"-edited old\n" +
+		"+edited new\n" +
+		"-pure deletion\n"
+
+	got := dropEditedRemovedLines(diff)
+	if strings.Contains(got, "-edited old") {
+		t.Errorf("removed line paired with an addition must be dropped:\n%s", got)
+	}
+	if !strings.Contains(got, "+edited new") {
+		t.Errorf("added line must be kept:\n%s", got)
+	}
+	if !strings.Contains(got, "-pure deletion") {
+		t.Errorf("pure deletion must be kept at this step:\n%s", got)
+	}
+}
+
+// TestDropRemovedLines проверяет, что удаляются все строки удалений, кроме
+// заголовков файлов '--- '.
+func TestDropRemovedLines(t *testing.T) {
+	diff := "diff --git a/main.go b/main.go\n" +
+		"--- a/main.go\n" +
+		"+++ b/main.go\n" +
+		"@@ -1,3 +1,2 @@\n" +
+		" context\n" +
+		"-old\n" +
+		"+new\n" +
+		"-gone\n"
+
+	got := dropRemovedLines(diff)
+	if strings.Contains(got, "-old") || strings.Contains(got, "-gone") {
+		t.Errorf("all removed lines must be dropped:\n%s", got)
+	}
+	for _, want := range []string{"--- a/main.go", "+++ b/main.go", " context", "+new"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("dropRemovedLines must keep %q:\n%s", want, got)
+		}
+	}
+}
+
+// TestExpandChangesToFunctionsReducesDiffWhenTight проверяет, что при нехватке
+// бюджета diff сокращается: не кодовые файлы удаляются, а добавленные строки
+// кода сохраняются.
+func TestExpandChangesToFunctionsReducesDiffWhenTight(t *testing.T) {
+	goDiff := "diff --git a/main.go b/main.go\n" +
+		"--- a/main.go\n" +
+		"+++ b/main.go\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		" context\n" +
+		"-old\n" +
+		"+new\n"
+	mdDiff := "diff --git a/README.md b/README.md\n" +
+		"--- a/README.md\n" +
+		"+++ b/README.md\n" +
+		"@@ -1 +1 @@\n" +
+		"-doc\n" +
+		"+docs\n"
+
+	got, _ := expandChangesToFunctions(goDiff+mdDiff, len([]rune(goDiff))+1)
+	if strings.Contains(got, "README.md") {
+		t.Errorf("non-code file must be dropped when budget is tight:\n%s", got)
+	}
+	if !strings.Contains(got, "+new") {
+		t.Errorf("added code line must be preserved:\n%s", got)
+	}
+}
+
 // TestScopeSizeHintForAI_ExpandsToFunctions проверяет, что подсказка меню
 // при включённом расширении показывает размер текста вместе с добавленными
 // функциями, а без расширения — размер базового diff.

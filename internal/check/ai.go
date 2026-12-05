@@ -26,10 +26,12 @@ var (
 // язык из флагов выполняются на уровне команд перед вызовом).
 // Возвращает ErrCriticalFindings или ErrVerdictUnknown, если ревью не пройдено.
 func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
+	budget := reviewBudget(opts.Budget)
+
 	i18n.GreenErr("Project: %s (%s)", info.Language, info.Framework)
 
 	// Определяем объём проверки.
-	scope := resolveScopeForAI(opts)
+	scope := resolveScopeForAI(opts, budget)
 
 	// Формируем текст для отправки на ревью в зависимости от объёма.
 	text := scope.GetChanges()
@@ -44,18 +46,18 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 		// Базовый текст изменений сохраняется, а остаток бюджета заполняется
 		// целыми функциями вокруг изменённых строк.
 		var added int
-		text, added = expandChangesToFunctions(text, ai.MaxReviewTotalChars)
+		text, added = expandChangesToFunctions(text, budget)
 		if added > 0 {
 			i18n.CyanErr("Expanded context: %d function(s) added, total %s of %s budget.",
-				added, formatSize(len([]rune(text))), formatSize(ai.MaxReviewTotalChars))
+				added, formatSize(len([]rune(text))), formatSize(budget))
 		} else {
 			i18n.YellowErr("Context expansion added nothing: no diff hunks or budget exhausted.")
 		}
-	} else if len([]rune(text)) > ai.MaxReviewTotalChars {
-		// Ограничиваем размер отправляемого кода общим лимитом символов на ревью.
+	} else if len([]rune(text)) > budget {
+		// Ограничиваем размер отправляемого кода заданным бюджетом символов.
 		// Обрезаем по рунам, чтобы не разорвать многобайтовый символ UTF-8.
-		i18n.YellowErr("Code exceeds %d characters, truncating.", ai.MaxReviewTotalChars)
-		text = ai.ClampToChars(text, ai.MaxReviewTotalChars)
+		i18n.YellowErr("Code exceeds %d characters, truncating.", budget)
+		text = ai.ClampToChars(text, budget)
 	}
 
 	verdict, err := ai.RunCodeReview(text, instruction)
@@ -73,14 +75,23 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 	}
 }
 
+// reviewBudget возвращает бюджет символов текста кода для AI-ревью.
+// Если бюджет не указан, берётся значение по умолчанию ai.MaxReviewTotalChars.
+func reviewBudget(budget int) int {
+	if budget <= 0 {
+		return ai.MaxReviewTotalChars
+	}
+	return budget
+}
+
 // resolveScopeForAI определяет объём для AI-ревью: явный Scope из флагов,
 // интерактивный выбор без варианта "весь код", либо default.
-func resolveScopeForAI(opts Options) Scope {
+func resolveScopeForAI(opts Options, budget int) Scope {
 	if opts.Scope != nil {
 		return *opts.Scope
 	}
 	if opts.Interactive {
-		return promptScopeForAI(opts.Expand, ai.MaxReviewTotalChars)
+		return promptScopeForAI(opts.Expand, budget)
 	}
 	// Без интерактивности берём default (изменённый код или всё, если нет git).
 	return ScopeDefault()

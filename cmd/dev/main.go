@@ -1047,6 +1047,7 @@ var checkCommit int
 var checkBranch string
 var checkCode bool
 var checkExpand bool
+var checkBudget int
 
 var checkCmd = &cobra.Command{
 	Use:     "review",
@@ -1125,6 +1126,7 @@ func init() {
 	checkCmd.PersistentFlags().StringVar(&checkBranch, "branch", "", "Check diff with the given branch (master|develop)")
 	checkCmd.PersistentFlags().BoolVar(&checkCode, "code", false, "Check only changed code")
 	checkAICmd.Flags().BoolVar(&checkExpand, "expand", false, "Expand changed regions to whole functions within the context budget")
+	checkAICmd.Flags().IntVar(&checkBudget, "budget", 0, "Context budget in characters for AI review")
 	addLanguageFlags(checkCmd, true)
 }
 
@@ -1155,7 +1157,7 @@ func runCheck(opts check.Options) {
 func runCheckAI(text string) {
 	cwd, _ := os.Getwd()
 
-	opts := check.Options{Expand: checkExpand}
+	opts := check.Options{Expand: checkExpand, Budget: checkBudget}
 	if err := applyCheckScopeFlags(&opts); err != nil {
 		i18n.RedErr("Error: %v", err)
 		os.Exit(1)

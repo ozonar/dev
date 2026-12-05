@@ -136,3 +136,67 @@ func TestRunAI_Verdicts(t *testing.T) {
 		})
 	}
 }
+
+// TestReviewBudget проверяет нормализацию бюджета AI-ревью: незаданный
+// бюджет заменяется значением по умолчанию, а заданный используется как есть.
+func TestReviewBudget(t *testing.T) {
+	tests := []struct {
+		name   string
+		budget int
+		want   int
+	}{
+		{"unset", 0, ai.MaxReviewTotalChars},
+		{"negative falls back to default", -100, ai.MaxReviewTotalChars},
+		{"custom", 12345, 12345},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := reviewBudget(tt.budget); got != tt.want {
+				t.Errorf("reviewBudget(%d) = %d, want %d", tt.budget, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRunAI_CustomBudget проверяет, что заданный бюджет символов ограничивает
+// текст кода, отправляемый на ревью: в запрос к LLM попадает только его начало.
+func TestRunAI_CustomBudget(t *testing.T) {
+	const prefix = "CODE-"
+	const budget = 64
+	changes := prefix + strings.Repeat("x", 4096)
+	want := prefix + strings.Repeat("x", budget-len(prefix))
+
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err == nil && len(req.Messages) > 0 {
+			sent = req.Messages[0].Content
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{
+				map[string]any{"message": map[string]any{"content": "Looks fine.\nVERDICT: OK"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("LLM_ENDPOINT", srv.URL)
+	t.Setenv("LLM_TOKEN", "test-token")
+	t.Setenv("LLM_MODEL", "test-model")
+
+	scope := Scope{Name: "test", Changes: changes, kind: scopeChanged}
+	err := RunAI(&detector.ProjectInfo{Language: "go", Framework: "go"}, Options{Scope: &scope, Budget: budget}, "")
+	if err != nil {
+		t.Fatalf("RunAI() error = %v, want nil", err)
+	}
+	if !strings.HasSuffix(sent, want) {
+		t.Errorf("code text in request was not truncated to the budget")
+	}
+	if strings.Contains(sent, strings.Repeat("x", budget-len(prefix)+1)) {
+		t.Errorf("code text in request exceeds the budget")
+	}
+}
