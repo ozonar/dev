@@ -49,11 +49,14 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 		res := expandChangesToFunctions(text, budget)
 		text = res.text
 		switch {
-		case res.added > 0:
-			i18n.CyanErr("Context expanded: changes extended to whole functions.")
+		case res.addedFunctions > 0 && res.addedFunctions == res.totalFunctions:
+			i18n.CyanErr("Context expanded: all changes extended to whole functions.")
+		case res.addedFunctions > 0:
+			i18n.YellowErr("Context expanded: some changes extended to whole functions (due to budget: needs %s, budget %s)",
+				formatSize(res.neededBudget), formatSize(budget))
 		case res.truncated:
 			i18n.YellowErr("Context reduced: code detail reduced and part of the code was left out of the review (due to budget: needs %s, reduced to %s, budget %s)",
-				formatSize(originalSize), formatSize(res.shrunk), formatSize(budget))
+				formatSize(originalSize), formatSize(res.shrunkSize), formatSize(budget))
 		case res.reduced:
 			i18n.YellowErr("Context reduced: code detail reduced (due to budget: needs %s, budget %s)",
 				formatSize(originalSize), formatSize(budget))

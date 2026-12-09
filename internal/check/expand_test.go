@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,8 +119,8 @@ func TestExpandChangesToFunctionsAddsWholeFunction(t *testing.T) {
 
 	budget := len([]rune(base)) + 500
 	res := expandChangesToFunctions(base, budget)
-	if res.added != 1 {
-		t.Fatalf("added = %d, want 1", res.added)
+	if res.addedFunctions != 1 {
+		t.Fatalf("addedFunctions = %d, want 1", res.addedFunctions)
 	}
 	if res.reduced || res.truncated {
 		t.Errorf("reduced = %v, truncated = %v, want false and false", res.reduced, res.truncated)
@@ -144,8 +145,8 @@ func TestExpandChangesToFunctionsRespectsBudget(t *testing.T) {
 			"+	 x := 2\n")
 
 	res := expandChangesToFunctions(base, len([]rune(base)))
-	if res.added != 0 {
-		t.Errorf("added = %d, want 0 when budget equals base size", res.added)
+	if res.addedFunctions != 0 {
+		t.Errorf("addedFunctions = %d, want 0 when budget equals base size", res.addedFunctions)
 	}
 	if res.reduced {
 		t.Errorf("reduced = true, want false when budget equals base size")
@@ -168,19 +169,65 @@ func TestExpandChangesToFunctionsMergesSameFunction(t *testing.T) {
 			" }\n")
 
 	res := expandChangesToFunctions(base, len([]rune(base))+1000)
-	if res.added != 1 {
-		t.Fatalf("added = %d, want 1 (two changes in one function)", res.added)
+	if res.addedFunctions != 1 {
+		t.Fatalf("addedFunctions = %d, want 1 (two changes in one function)", res.addedFunctions)
 	}
 	if strings.Count(res.text, "function context") != 1 {
 		t.Errorf("expected exactly one function block:\n%s", res.text)
 	}
 }
 
+// TestExpandChangesToFunctionsPartialCoverage проверяет, что при нехватке
+// бюджета расширяется только часть функций: addedFunctions меньше
+// totalFunctions, а neededBudget превышает бюджет.
+func TestExpandChangesToFunctionsPartialCoverage(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("package foo\n\nfunc a() {\n\tx := 2\n}\n\nfunc b() {\n\ty := 2\n")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&b, "\tz%d := %d\n", i, i)
+	}
+	b.WriteString("}\n")
+	path := writeTempFile(t, "sample.go", b.String())
+
+	base := diffForFile(path,
+		"@@ -2,7 +2,7 @@\n"+
+			" \n"+
+			" func a() {\n"+
+			"-	 x := 1\n"+
+			"+	 x := 2\n"+
+			" }\n"+
+			" \n"+
+			" func b() {\n"+
+			"-	 y := 1\n"+
+			"+	 y := 2\n")
+
+	budget := len([]rune(base)) + 300
+	res := expandChangesToFunctions(base, budget)
+	if res.totalFunctions != 2 {
+		t.Fatalf("totalFunctions = %d, want 2", res.totalFunctions)
+	}
+	if res.addedFunctions != 1 {
+		t.Fatalf("addedFunctions = %d, want 1 (only the small function fits)", res.addedFunctions)
+	}
+	if res.neededBudget <= budget {
+		t.Errorf("neededBudget = %d, want > budget %d", res.neededBudget, budget)
+	}
+	if strings.Count(res.text, "function context") != 1 {
+		t.Errorf("expected exactly one function block, got %d:\n%s", strings.Count(res.text, "function context"), res.text)
+	}
+	if !strings.Contains(res.text, "3| func a() {") {
+		t.Errorf("small function must be expanded:\n%s", res.text)
+	}
+	if strings.Contains(res.text, "7| func b() {") {
+		t.Errorf("large function must be skipped by budget:\n%s", res.text)
+	}
+}
+
 func TestExpandChangesToFunctionsNonDiff(t *testing.T) {
 	const text = "just some code without a diff"
 	res := expandChangesToFunctions(text, 1000)
-	if res.added != 0 {
-		t.Errorf("added = %d, want 0 for non-diff text", res.added)
+	if res.addedFunctions != 0 {
+		t.Errorf("addedFunctions = %d, want 0 for non-diff text", res.addedFunctions)
 	}
 	if res.reduced || res.truncated {
 		t.Errorf("reduced = %v, truncated = %v, want false and false", res.reduced, res.truncated)

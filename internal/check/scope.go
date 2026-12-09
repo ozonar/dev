@@ -711,7 +711,7 @@ func scopeSizeHintForAI(expand bool, budget int) func(scopeOption) string {
 		size := len([]rune(text))
 		if expand {
 			res := expandChangesToFunctions(text, budget)
-			if res.added > 0 {
+			if res.addedFunctions > 0 {
 				size = len([]rune(res.text))
 			}
 		}

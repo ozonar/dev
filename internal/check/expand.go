@@ -57,14 +57,17 @@ type functionBlock struct {
 
 // expandResult — результат расширения изменённого текста до целых функций.
 // Поля описывают, что именно произошло: итоговый текст, сколько функций
-// добавлено, был ли diff сокращён, до какого размера и был ли текст обрезан
+// добавлено из скольких возможных, сколько символов нужно для полного
+// расширения, был ли diff сокращён, до какого размера и был ли текст обрезан
 // по бюджету.
 type expandResult struct {
-	text      string
-	added     int
-	reduced   bool
-	truncated bool
-	shrunk    int
+	text           string
+	addedFunctions int
+	totalFunctions int
+	neededBudget   int
+	reduced        bool
+	truncated      bool
+	shrunkSize     int
 }
 
 // expandChangesToFunctions дополняет текст изменений целыми функциями вокруг
@@ -93,17 +96,19 @@ func expandChangesToFunctions(changes string, budget int) expandResult {
 		}
 	}
 	if !isDiff {
-		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
+		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunkSize: shrunkSize}
 	}
 
 	remaining := budget - len([]rune(base))
 	if remaining <= 0 {
-		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
+		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunkSize: shrunkSize}
 	}
 
 	var sb strings.Builder
 	sb.WriteString(base)
-	added := 0
+	addedFunctions := 0
+	totalFunctions := 0
+	neededBudget := len([]rune(base))
 
 	for _, fc := range parseChangedLines(changes) {
 		lines, ok := readFileLines(fc.path)
@@ -111,20 +116,30 @@ func expandChangesToFunctions(changes string, budget int) expandResult {
 			continue
 		}
 		for _, block := range fileFunctionBlocks(fc.path, lines, fc.lines) {
+			totalFunctions++
 			text := functionBlockText(block, lines)
 			// +2 — разделитель между блоками.
 			cost := len([]rune(text)) + 2
+			neededBudget += cost
 			if cost > remaining {
 				continue
 			}
 			sb.WriteString("\n\n")
 			sb.WriteString(text)
 			remaining -= cost
-			added++
+			addedFunctions++
 		}
 	}
 
-	return expandResult{text: sb.String(), added: added, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
+	return expandResult{
+		text:           sb.String(),
+		addedFunctions: addedFunctions,
+		totalFunctions: totalFunctions,
+		neededBudget:   neededBudget,
+		reduced:        reduced,
+		truncated:      truncated,
+		shrunkSize:     shrunkSize,
+	}
 }
 
 // reduceDiffToBudget последовательно сокращает unified diff, проверяя после
