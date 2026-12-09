@@ -45,13 +45,18 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 	if opts.Expand {
 		// Базовый текст изменений сохраняется, а остаток бюджета заполняется
 		// целыми функциями вокруг изменённых строк.
-		var added int
-		text, added = expandChangesToFunctions(text, budget)
-		if added > 0 {
-			i18n.CyanErr("Expanded context: %d function(s) added, total %s of %s budget.",
-				added, formatSize(len([]rune(text))), formatSize(budget))
-		} else {
-			i18n.YellowErr("Context expansion added nothing: no diff hunks or budget exhausted.")
+		originalSize := len([]rune(text))
+		res := expandChangesToFunctions(text, budget)
+		text = res.text
+		switch {
+		case res.added > 0:
+			i18n.CyanErr("Context expanded: changes extended to whole functions.")
+		case res.truncated:
+			i18n.YellowErr("Context reduced: code detail reduced and part of the code was left out of the review (due to budget: needs %s, reduced to %s, budget %s)",
+				formatSize(originalSize), formatSize(res.shrunk), formatSize(budget))
+		case res.reduced:
+			i18n.YellowErr("Context reduced: code detail reduced (due to budget: needs %s, budget %s)",
+				formatSize(originalSize), formatSize(budget))
 		}
 	} else if len([]rune(text)) > budget {
 		// Ограничиваем размер отправляемого кода заданным бюджетом символов.

@@ -117,18 +117,21 @@ func TestExpandChangesToFunctionsAddsWholeFunction(t *testing.T) {
 			" }\n")
 
 	budget := len([]rune(base)) + 500
-	got, added := expandChangesToFunctions(base, budget)
-	if added != 1 {
-		t.Fatalf("added = %d, want 1", added)
+	res := expandChangesToFunctions(base, budget)
+	if res.added != 1 {
+		t.Fatalf("added = %d, want 1", res.added)
 	}
-	if !strings.Contains(got, "func a() {") || !strings.Contains(got, "x := 2") {
-		t.Errorf("expanded text does not contain whole function a:\n%s", got)
+	if res.reduced || res.truncated {
+		t.Errorf("reduced = %v, truncated = %v, want false and false", res.reduced, res.truncated)
 	}
-	if !strings.Contains(got, "function context") {
-		t.Errorf("expanded text has no context header:\n%s", got)
+	if !strings.Contains(res.text, "func a() {") || !strings.Contains(res.text, "x := 2") {
+		t.Errorf("expanded text does not contain whole function a:\n%s", res.text)
 	}
-	if !strings.Contains(got, "3| func a() {") {
-		t.Errorf("expanded text has no line numbers:\n%s", got)
+	if !strings.Contains(res.text, "function context") {
+		t.Errorf("expanded text has no context header:\n%s", res.text)
+	}
+	if !strings.Contains(res.text, "3| func a() {") {
+		t.Errorf("expanded text has no line numbers:\n%s", res.text)
 	}
 }
 
@@ -140,11 +143,14 @@ func TestExpandChangesToFunctionsRespectsBudget(t *testing.T) {
 			"-	 x := 1\n"+
 			"+	 x := 2\n")
 
-	got, added := expandChangesToFunctions(base, len([]rune(base)))
-	if added != 0 {
-		t.Errorf("added = %d, want 0 when budget equals base size", added)
+	res := expandChangesToFunctions(base, len([]rune(base)))
+	if res.added != 0 {
+		t.Errorf("added = %d, want 0 when budget equals base size", res.added)
 	}
-	if got != base {
+	if res.reduced {
+		t.Errorf("reduced = true, want false when budget equals base size")
+	}
+	if res.text != base {
 		t.Errorf("text changed despite zero budget")
 	}
 }
@@ -161,23 +167,42 @@ func TestExpandChangesToFunctionsMergesSameFunction(t *testing.T) {
 			"+\tz := 4\n"+
 			" }\n")
 
-	got, added := expandChangesToFunctions(base, len([]rune(base))+1000)
-	if added != 1 {
-		t.Fatalf("added = %d, want 1 (two changes in one function)", added)
+	res := expandChangesToFunctions(base, len([]rune(base))+1000)
+	if res.added != 1 {
+		t.Fatalf("added = %d, want 1 (two changes in one function)", res.added)
 	}
-	if strings.Count(got, "function context") != 1 {
-		t.Errorf("expected exactly one function block:\n%s", got)
+	if strings.Count(res.text, "function context") != 1 {
+		t.Errorf("expected exactly one function block:\n%s", res.text)
 	}
 }
 
 func TestExpandChangesToFunctionsNonDiff(t *testing.T) {
 	const text = "just some code without a diff"
-	got, added := expandChangesToFunctions(text, 1000)
-	if added != 0 {
-		t.Errorf("added = %d, want 0 for non-diff text", added)
+	res := expandChangesToFunctions(text, 1000)
+	if res.added != 0 {
+		t.Errorf("added = %d, want 0 for non-diff text", res.added)
 	}
-	if got != text {
-		t.Errorf("text = %q, want unchanged", got)
+	if res.reduced || res.truncated {
+		t.Errorf("reduced = %v, truncated = %v, want false and false", res.reduced, res.truncated)
+	}
+	if res.text != text {
+		t.Errorf("text = %q, want unchanged", res.text)
+	}
+}
+
+// TestExpandChangesToFunctionsTruncates проверяет, что текст, не помещающийся
+// в бюджет даже после сокращения, обрезается и помечается как обрезанный.
+func TestExpandChangesToFunctionsTruncates(t *testing.T) {
+	text := strings.Repeat("x", 500)
+	res := expandChangesToFunctions(text, 100)
+	if !res.truncated {
+		t.Errorf("truncated = false, want true for oversized text")
+	}
+	if res.reduced {
+		t.Errorf("reduced = true, want false for non-diff text")
+	}
+	if got := len([]rune(res.text)); got != 100 {
+		t.Errorf("text length = %d, want 100", got)
 	}
 }
 
@@ -293,12 +318,15 @@ func TestExpandChangesToFunctionsReducesDiffWhenTight(t *testing.T) {
 		"-doc\n" +
 		"+docs\n"
 
-	got, _ := expandChangesToFunctions(goDiff+mdDiff, len([]rune(goDiff))+1)
-	if strings.Contains(got, "README.md") {
-		t.Errorf("non-code file must be dropped when budget is tight:\n%s", got)
+	res := expandChangesToFunctions(goDiff+mdDiff, len([]rune(goDiff))+1)
+	if !res.reduced {
+		t.Errorf("reduced = false, want true when budget is tight")
 	}
-	if !strings.Contains(got, "+new") {
-		t.Errorf("added code line must be preserved:\n%s", got)
+	if strings.Contains(res.text, "README.md") {
+		t.Errorf("non-code file must be dropped when budget is tight:\n%s", res.text)
+	}
+	if !strings.Contains(res.text, "+new") {
+		t.Errorf("added code line must be preserved:\n%s", res.text)
 	}
 }
 

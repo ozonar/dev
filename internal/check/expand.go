@@ -55,30 +55,50 @@ type functionBlock struct {
 	end   int
 }
 
+// expandResult — результат расширения изменённого текста до целых функций.
+// Поля описывают, что именно произошло: итоговый текст, сколько функций
+// добавлено, был ли diff сокращён, до какого размера и был ли текст обрезан
+// по бюджету.
+type expandResult struct {
+	text      string
+	added     int
+	reduced   bool
+	truncated bool
+	shrunk    int
+}
+
 // expandChangesToFunctions дополняет текст изменений целыми функциями вокруг
 // изменённых строк в пределах бюджета. Если базовый текст изменений не
 // укладывается в бюджет, diff последовательно сокращается (см.
 // reduceDiffToBudget), а остаток бюджета распределяется между функциями.
-// Возвращает итоговый текст и количество добавленных функций.
 // Если текст не является unified diff, расширять нечего — возвращается он сам.
-func expandChangesToFunctions(changes string, budget int) (string, int) {
+func expandChangesToFunctions(changes string, budget int) expandResult {
 	isDiff := strings.Contains(changes, "@@ ")
 	base := changes
+	reduced := false
+	truncated := false
+	shrunkSize := len([]rune(base))
 	if len([]rune(base)) > budget {
 		if isDiff {
-			base = reduceDiffToBudget(base, budget)
+			shrunk := reduceDiffToBudget(base, budget)
+			if len([]rune(shrunk)) < len([]rune(base)) {
+				reduced = true
+			}
+			base = shrunk
+			shrunkSize = len([]rune(base))
 		}
 		if len([]rune(base)) > budget {
 			base = ai.ClampToChars(base, budget)
+			truncated = true
 		}
 	}
 	if !isDiff {
-		return base, 0
+		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
 	}
 
 	remaining := budget - len([]rune(base))
 	if remaining <= 0 {
-		return base, 0
+		return expandResult{text: base, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
 	}
 
 	var sb strings.Builder
@@ -104,7 +124,7 @@ func expandChangesToFunctions(changes string, budget int) (string, int) {
 		}
 	}
 
-	return sb.String(), added
+	return expandResult{text: sb.String(), added: added, reduced: reduced, truncated: truncated, shrunk: shrunkSize}
 }
 
 // reduceDiffToBudget последовательно сокращает unified diff, проверяя после
