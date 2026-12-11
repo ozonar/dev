@@ -18,7 +18,7 @@ import (
 // golangci-lint покрыта тестами goLintRuns/buildGoLintArgs в gomod_test.go.
 func TestBuildArgs_GolangciGuard(t *testing.T) {
 	prog := goLinter(toolchain.NewGo(""))
-	if _, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun); ok {
+	if _, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun, nil); ok {
 		t.Error("buildArgs must not accept golangci-lint; it is routed to runGoLint")
 	}
 }
@@ -27,7 +27,7 @@ func TestBuildArgs_GolangciGuard(t *testing.T) {
 func TestBuildArgs_Phpstan(t *testing.T) {
 	prog := phpStanLinter(toolchain.NewPhp(""))
 
-	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun)
+	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("phpstan must run for the all-code scope")
 	}
@@ -36,7 +36,7 @@ func TestBuildArgs_Phpstan(t *testing.T) {
 	}
 
 	scope := Scope{Name: "changed", Files: []string{"src/a.php"}}
-	args, ok = buildArgs(prog, scope, ModeFix)
+	args, ok = buildArgs(prog, scope, ModeFix, nil)
 	if !ok {
 		t.Fatal("phpstan must run when PHP files exist")
 	}
@@ -46,7 +46,7 @@ func TestBuildArgs_Phpstan(t *testing.T) {
 
 	// Нет PHP-файлов в scope — программу не запускаем (пункт 5).
 	noPHP := Scope{Name: "changed", Files: []string{"readme.md"}}
-	if _, ok := buildArgs(prog, noPHP, ModeDryRun); ok {
+	if _, ok := buildArgs(prog, noPHP, ModeDryRun, nil); ok {
 		t.Error("phpstan must not run without PHP files in the changed scope")
 	}
 }
@@ -59,7 +59,7 @@ func TestBuildArgs_PhpCsFixer(t *testing.T) {
 	configArg := "--config=" + cfg
 
 	// Dry-run добавляет флаг --dry-run и конфиг. Кэш всегда отключён.
-	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun)
+	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("php-cs-fixer must run for the all-code scope")
 	}
@@ -70,7 +70,7 @@ func TestBuildArgs_PhpCsFixer(t *testing.T) {
 
 	// Fix-режим убирает --dry-run, но сохраняет конфиг и пути файлов.
 	scope := Scope{Name: "changed", Files: []string{"src/a.php"}}
-	args, ok = buildArgs(prog, scope, ModeFix)
+	args, ok = buildArgs(prog, scope, ModeFix, nil)
 	if !ok {
 		t.Fatal("php-cs-fixer must run when PHP files exist")
 	}
@@ -182,7 +182,7 @@ func TestBuildArgs_Biome(t *testing.T) {
 	prog := biomeLinter()
 
 	// Dry-run всех файлов: biome check .
-	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun)
+	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("biome must run for the all-code scope")
 	}
@@ -191,7 +191,7 @@ func TestBuildArgs_Biome(t *testing.T) {
 	}
 
 	// Fix-режим добавляет --write.
-	args, ok = buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeFix)
+	args, ok = buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeFix, nil)
 	if !ok {
 		t.Fatal("biome must run in fix mode for the all-code scope")
 	}
@@ -201,7 +201,7 @@ func TestBuildArgs_Biome(t *testing.T) {
 
 	// Dry-run с явными файлами.
 	scope := Scope{Name: "changed", Files: []string{"src/a.ts", "src/b.js"}}
-	args, ok = buildArgs(prog, scope, ModeDryRun)
+	args, ok = buildArgs(prog, scope, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("biome must run when JS/TS files exist")
 	}
@@ -211,8 +211,38 @@ func TestBuildArgs_Biome(t *testing.T) {
 
 	// Без JS/TS-файлов программу не запускаем (пункт 5).
 	noJS := Scope{Name: "changed", Files: []string{"main.py"}}
-	if _, ok := buildArgs(prog, noJS, ModeDryRun); ok {
+	if _, ok := buildArgs(prog, noJS, ModeDryRun, nil); ok {
 		t.Error("biome must not run without JS/TS files in the changed scope")
+	}
+}
+
+// TestBuildArgs_LintArgs проверяет, что пользовательские аргументы (lintArgs)
+// добавляются в конец команды линтера: это позволяет пробросить специфичные
+// для конкретного линтера флаги, например biome --max-diagnostics.
+func TestBuildArgs_LintArgs(t *testing.T) {
+	lintArgs := []string{"--max-diagnostics=none"}
+
+	// Biome: пользовательские аргументы идут после путей.
+	args, ok := buildArgs(biomeLinter(), Scope{Name: "changed", Files: []string{"src/a.ts"}}, ModeDryRun, lintArgs)
+	if !ok {
+		t.Fatal("biome must run when JS/TS files exist")
+	}
+	if got := strings.Join(args, " "); got != "check src/a.ts --max-diagnostics=none" {
+		t.Errorf("biome lint args = %q, want %q", got, "check src/a.ts --max-diagnostics=none")
+	}
+
+	// Ruff: тот же проброс работает и для других линтеров.
+	args, ok = buildArgs(ruffLinter(), Scope{Name: "changed", Files: []string{"src/a.py"}}, ModeDryRun, lintArgs)
+	if !ok {
+		t.Fatal("ruff must run when Python files exist")
+	}
+	if got := strings.Join(args, " "); got != "check src/a.py --max-diagnostics=none" {
+		t.Errorf("ruff lint args = %q, want %q", got, "check src/a.py --max-diagnostics=none")
+	}
+
+	// Если подходящих файлов нет, линтер не запускается даже с lintArgs.
+	if _, ok := buildArgs(biomeLinter(), Scope{Name: "changed", Files: []string{"main.py"}}, ModeDryRun, lintArgs); ok {
+		t.Error("biome must not run without JS/TS files even with lint args")
 	}
 }
 
@@ -221,7 +251,7 @@ func TestBuildArgs_Ruff(t *testing.T) {
 	prog := ruffLinter()
 
 	// Dry-run всех файлов: ruff check .
-	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun)
+	args, ok := buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("ruff must run for the all-code scope")
 	}
@@ -230,7 +260,7 @@ func TestBuildArgs_Ruff(t *testing.T) {
 	}
 
 	// Fix-режим добавляет --fix.
-	args, ok = buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeFix)
+	args, ok = buildArgs(prog, Scope{Name: "all", kind: scopeAll}, ModeFix, nil)
 	if !ok {
 		t.Fatal("ruff must run in fix mode for the all-code scope")
 	}
@@ -240,7 +270,7 @@ func TestBuildArgs_Ruff(t *testing.T) {
 
 	// Dry-run с явными файлами.
 	scope := Scope{Name: "changed", Files: []string{"src/a.py", "src/b.py"}}
-	args, ok = buildArgs(prog, scope, ModeDryRun)
+	args, ok = buildArgs(prog, scope, ModeDryRun, nil)
 	if !ok {
 		t.Fatal("ruff must run when Python files exist")
 	}
@@ -250,7 +280,7 @@ func TestBuildArgs_Ruff(t *testing.T) {
 
 	// Без .py-файлов программу не запускаем (пункт 5).
 	noPy := Scope{Name: "changed", Files: []string{"src/a.go"}}
-	if _, ok := buildArgs(prog, noPy, ModeDryRun); ok {
+	if _, ok := buildArgs(prog, noPy, ModeDryRun, nil); ok {
 		t.Error("ruff must not run without Python files in the changed scope")
 	}
 }

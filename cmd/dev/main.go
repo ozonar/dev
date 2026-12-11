@@ -1063,9 +1063,12 @@ Available non-interactive flags to choose the scope:
 	 dev review --all
 	 dev review --commit=3
 	 dev review --branch=master
-	 dev review --code`,
+	 dev review --code
+
+Arguments after '--' are passed to the linters as-is, for example:
+	 dev review --code -- --max-diagnostics=none`,
 	Run: func(cmd *cobra.Command, args []string) {
-		runCheck(check.Options{})
+		runCheck(check.Options{LintArgs: args})
 	},
 }
 
@@ -1073,9 +1076,11 @@ var checkFixCmd = &cobra.Command{
 	Use:   "fix",
 	Short: "Run static analysis and fix issues",
 	Long: `Run static code analysis and automatically fix issues
-where the tooling supports it.`,
+where the tooling supports it.
+
+Arguments after '--' are passed to the linters as-is.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		runCheck(check.Options{Mode: check.ModeFix})
+		runCheck(check.Options{Mode: check.ModeFix, LintArgs: args})
 	},
 }
 

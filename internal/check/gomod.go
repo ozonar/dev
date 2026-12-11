@@ -126,12 +126,13 @@ func moduleRoots(dirs []string) []string {
 }
 
 // buildGoLintArgs формирует аргументы golangci-lint для одного запуска:
-// run [--fix] <paths>.
-func buildGoLintArgs(run goLintRun, mode Mode) []string {
+// run [--fix] <paths> [lintArgs...].
+func buildGoLintArgs(run goLintRun, mode Mode, lintArgs []string) []string {
 	args := []string{"run"}
 	if mode == ModeFix {
 		args = append(args, "--fix")
 	}
 	args = append(args, run.Paths...)
+	args = append(args, lintArgs...)
 	return args
 }

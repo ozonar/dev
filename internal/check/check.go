@@ -22,6 +22,10 @@ type Options struct {
 	// Budget — бюджет символов текста кода для AI-ревью.
 	// Если не указан, используется ai.MaxReviewTotalChars.
 	Budget int
+	// LintArgs — дополнительные аргументы, передаваемые линтерам как есть.
+	// Позволяют задать специфичные для конкретного линтера флаги, которые
+	// dev не выставляет сам (например, biome --max-diagnostics).
+	LintArgs []string
 }
 
 // Run выполняет статическую проверку кода анализаторами.
@@ -69,7 +73,7 @@ func Run(info *detector.ProjectInfo, opts Options) error {
 		if info.Language == lang {
 			version = info.LanguageVersion
 		}
-		if err := runLanguage(lang, version, scope, opts.Mode); err != nil {
+		if err := runLanguage(lang, version, scope, opts.Mode, opts.LintArgs); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -79,7 +83,7 @@ func Run(info *detector.ProjectInfo, opts Options) error {
 // runLanguage запускает все проверки одного языка: гарантирует наличие
 // линтеров (и их вендоров), прогоняет их по файлам scope и выполняет
 // языко-специфичные проверки (php -l, npm run typecheck).
-func runLanguage(language, version string, scope Scope, mode Mode) error {
+func runLanguage(language, version string, scope Scope, mode Mode, lintArgs []string) error {
 	i18n.Green("Language: %s", language)
 
 	manager, programs, err := ensurePrograms(language, version)
@@ -96,12 +100,12 @@ func runLanguage(language, version string, scope Scope, mode Mode) error {
 		// golangci-lint запускается из корня Go-модуля (который может лежать
 		// в подпапке проекта), поэтому обрабатывается отдельно.
 		if prog.Name() == "golangci-lint" {
-			if err := runGoLint(manager, prog, scope, mode); err != nil {
+			if err := runGoLint(manager, prog, scope, mode, lintArgs); err != nil {
 				errs = append(errs, err)
 			}
 			continue
 		}
-		args, ok := buildArgs(prog, scope, mode)
+		args, ok := buildArgs(prog, scope, mode, lintArgs)
 		if !ok {
 			i18n.Yellow("No files for %s in scope. Skipping.", prog.Name())
 			continue

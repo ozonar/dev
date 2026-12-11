@@ -236,10 +236,19 @@ func TestGoLintRuns_NoGoDirs(t *testing.T) {
 func TestBuildGoLintArgs(t *testing.T) {
 	run := goLintRun{Dir: "/m", Paths: []string{"a", "b"}}
 
-	if got := strings.Join(buildGoLintArgs(run, ModeDryRun), " "); got != "run a b" {
+	if got := strings.Join(buildGoLintArgs(run, ModeDryRun, nil), " "); got != "run a b" {
 		t.Errorf("dry-run args = %q, want %q", got, "run a b")
 	}
-	if got := strings.Join(buildGoLintArgs(run, ModeFix), " "); got != "run --fix a b" {
+	if got := strings.Join(buildGoLintArgs(run, ModeFix, nil), " "); got != "run --fix a b" {
 		t.Errorf("fix args = %q, want %q", got, "run --fix a b")
+	}
+}
+
+// TestBuildGoLintArgs_LintArgs проверяет, что пользовательские аргументы
+// добавляются в конец команды golangci-lint.
+func TestBuildGoLintArgs_LintArgs(t *testing.T) {
+	run := goLintRun{Dir: "/m", Paths: []string{"a"}}
+	if got := strings.Join(buildGoLintArgs(run, ModeDryRun, []string{"--timeout=5m"}), " "); got != "run a --timeout=5m" {
+		t.Errorf("lint args = %q, want %q", got, "run a --timeout=5m")
 	}
 }

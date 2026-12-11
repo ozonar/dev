@@ -25,9 +25,11 @@ const (
 
 // buildArgs формирует аргументы запуска для конкретной программы
 // с учётом объёма проверки и режима (dry-run/fix).
+// lintArgs — дополнительные аргументы пользователя; они добавляются в конец
+// команды, чтобы линтер получил их поверх собственных аргументов dev.
 // Второе возвращаемое значение ok=false означает, что в выбранном объёме
 // нет файлов, подходящих этой программе, — запускать её не следует.
-func buildArgs(prog toolchain.Executable, scope Scope, mode Mode) ([]string, bool) {
+func buildArgs(prog toolchain.Executable, scope Scope, mode Mode, lintArgs []string) ([]string, bool) {
 	var args []string
 	switch prog.Name() {
 	case "golangci-lint":
@@ -82,6 +84,9 @@ func buildArgs(prog toolchain.Executable, scope Scope, mode Mode) ([]string, boo
 		// Неизвестная программа — передаём пути как есть.
 		args = append(args, scope.Files...)
 	}
+	// Пользовательские аргументы добавляются последними, чтобы дополнить
+	// или переопределить флаги, заданные dev по умолчанию.
+	args = append(args, lintArgs...)
 	return args, true
 }
 
@@ -124,7 +129,7 @@ func runProgram(manager *toolchain.Manager, prog toolchain.Executable, args []st
 // своего модуля и не принимает пути извне. Если ни одного модуля не найдено,
 // линтер пропускается с предупреждением (запуск всё равно упал бы с ошибкой
 // "no go files to analyze"). Возвращает объединённую ошибку запусков.
-func runGoLint(manager *toolchain.Manager, prog toolchain.Executable, scope Scope, mode Mode) error {
+func runGoLint(manager *toolchain.Manager, prog toolchain.Executable, scope Scope, mode Mode, lintArgs []string) error {
 	runs := goLintRuns(scope)
 	if len(runs) == 0 {
 		i18n.Yellow("No Go module found for Go files in scope. Skipping %s.", prog.Name())
@@ -133,7 +138,7 @@ func runGoLint(manager *toolchain.Manager, prog toolchain.Executable, scope Scop
 	var errs []error
 	for _, r := range runs {
 		printProgramHeader(prog)
-		args := buildGoLintArgs(r, mode)
+		args := buildGoLintArgs(r, mode, lintArgs)
 		if err := runProgram(manager, prog, args, r.Dir); err != nil {
 			i18n.Red("%s finished with error: %v", prog.Name(), err)
 			errs = append(errs, err)
