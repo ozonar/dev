@@ -32,6 +32,9 @@ type RunOptions struct {
 	// ExtraPhpArgs — дополнительные аргументы php
 	// добавляются в начало команды запуска PHP-сервера.
 	ExtraPhpArgs []string
+	// ExtraArgs — аргументы, переданные пользователем после "--".
+	// Пробрасываются в конец запускаемой команды (программы или сервера).
+	ExtraArgs []string
 }
 
 // RunProject запускает проект с опциями по умолчанию
@@ -86,6 +89,7 @@ func runPHP(opts RunOptions, port int, phpPath string) error {
 	if docroot != "" {
 		args = append(args, "-t", docroot)
 	}
+	args = append(args, opts.ExtraArgs...)
 	return runAndHandlePortError(phpPath, args, port)
 }
 
@@ -103,6 +107,7 @@ func runLaravel(opts RunOptions, port int, phpPath string) error {
 	if opts.Port != 0 {
 		args = append(args, "--port", strconv.Itoa(opts.Port))
 	}
+	args = append(args, opts.ExtraArgs...)
 	return runAndHandlePortError(phpPath, args, port)
 }
 
@@ -113,11 +118,19 @@ func runGo(opts RunOptions, goPath string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(goPath, "run", target)
+	cmd := exec.Command(goPath, buildGoRunArgs(target, opts.ExtraArgs)...)
 	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// buildGoRunArgs формирует аргументы запуска Go-программы:
+// run <target> [extra...]. Разбор флагов go останавливается на пакете,
+// поэтому аргументы программы добавляются в конец без разделителя --.
+func buildGoRunArgs(target string, extra []string) []string {
+	args := []string{"run", target}
+	return append(args, extra...)
 }
 
 // runNode запускает npm-скрипт проекта. Цель — имя скрипта; без цели
@@ -133,7 +146,7 @@ func runNode(opts RunOptions, npmPath string) error {
 	} else if err := validateNpmScript(common.PackageFile, script); err != nil {
 		return err
 	}
-	cmd := exec.Command(npmPath, "run", script)
+	cmd := exec.Command(npmPath, common.NpmScriptArgs(script, opts.ExtraArgs)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -150,6 +163,7 @@ func runPython(opts RunOptions, port int, pythonPath string) error {
 		if opts.Port != 0 {
 			args = append(args, strconv.Itoa(opts.Port))
 		}
+		args = append(args, opts.ExtraArgs...)
 		return runAndHandlePortError(pythonPath, args, port)
 	}
 	docroot := opts.Target
@@ -160,6 +174,7 @@ func runPython(opts RunOptions, port int, pythonPath string) error {
 	if docroot != "" {
 		args = append(args, "--directory", docroot)
 	}
+	args = append(args, opts.ExtraArgs...)
 	return runAndHandlePortError(pythonPath, args, port)
 }
 
@@ -255,6 +270,7 @@ func runSymfony(opts RunOptions, port int, phpPath string) error {
 		if docroot != "" {
 			args = append(args, "-t", docroot)
 		}
+		args = append(args, opts.ExtraArgs...)
 		return runAndHandlePortError(phpPath, args, port)
 	}
 
@@ -263,6 +279,7 @@ func runSymfony(opts RunOptions, port int, phpPath string) error {
 	if opts.Port != 0 {
 		args = append(args, "--port", strconv.Itoa(opts.Port))
 	}
+	args = append(args, opts.ExtraArgs...)
 	return runAndHandlePortError("symfony", args, port)
 }
 

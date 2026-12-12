@@ -3,6 +3,7 @@ package common
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -251,5 +252,18 @@ func TestEditorCommand(t *testing.T) {
 	t.Setenv("EDITOR", "code --wait")
 	if got := EditorCommand(); len(got) != 2 || got[0] != "code" || got[1] != "--wait" {
 		t.Fatalf("EditorCommand() = %v, want [code --wait]", got)
+	}
+}
+
+// TestNpmScriptArgs проверяет формирование аргументов npm: без пробрасываемых
+// аргументов разделитель -- не добавляется, с аргументами — добавляется,
+// иначе npm не передаст их в скрипт.
+func TestNpmScriptArgs(t *testing.T) {
+	if got := strings.Join(NpmScriptArgs("dev", nil), " "); got != "run dev" {
+		t.Errorf("без extra: %q, want %q", got, "run dev")
+	}
+	got := strings.Join(NpmScriptArgs("dev", []string{"--host", "0.0.0.0"}), " ")
+	if want := "run dev -- --host 0.0.0.0"; got != want {
+		t.Errorf("с extra: %q, want %q", got, want)
 	}
 }

@@ -79,17 +79,20 @@ directory or an import path. Without target the main package is detected
 automatically; if several packages are found you will be asked to choose one.
 Use --port/-p to set the dev server port.
 
+Arguments after '--' are passed to the running command as-is, for example:
+	 dev run -- --config=prod.yaml
+	 dev run ./cmd/prod -- --verbose
+
 Examples:
-  dev run
-  dev run ./cmd/prod
-  dev run cmd/prod/main.go
-  dev run -p 8000`,
-	Args: cobra.MaximumNArgs(1),
+	 dev run
+	 dev run ./cmd/prod
+	 dev run cmd/prod/main.go
+	 dev run -p 8000`,
+	Args: validateTargetArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		if len(args) > 0 {
-			runTarget = args[0]
-		}
-		runRun()
+		target, extra := splitTargetArgs(cmd, args)
+		runTarget = target
+		runRun(extra)
 	},
 }
 
@@ -274,18 +277,19 @@ For Go projects target is an optional path to build: a .go file, a package
 directory or an import path. Without target the main package is detected
 automatically; if several packages are found you will be asked to choose one.
 
+Arguments after '--' are passed to the build tool as-is, for example:
+	 dev build -- -ldflags=-s
+	 dev build ./cmd/prod -- -tags=prod
+
 Examples:
-  dev build
-  dev build cmd/prod/main.go
-  dev build ./cmd/prod
-  dev build -o server ./cmd/prod`,
-	Args: cobra.MaximumNArgs(1),
+	 dev build
+	 dev build cmd/prod/main.go
+	 dev build ./cmd/prod
+	 dev build -o server ./cmd/prod`,
+	Args: validateTargetArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		var target string
-		if len(args) > 0 {
-			target = args[0]
-		}
-		runBuild(target)
+		target, extra := splitTargetArgs(cmd, args)
+		runBuild(target, extra)
 	},
 }
 
@@ -647,7 +651,7 @@ func runLogs() {
 	}
 }
 
-func runRun() {
+func runRun(extraArgs []string) {
 	cwd, _ := os.Getwd()
 	info, err := detectProject(cwd)
 	if err != nil {
@@ -661,6 +665,7 @@ func runRun() {
 		PublicDir: info.PublicDir,
 		Version:   info.LanguageVersion,
 		Target:    runTarget,
+		ExtraArgs: extraArgs,
 	}
 	err = run.RunProjectWithOptions(info.Framework, info.Language, opts)
 	if err != nil {
@@ -710,7 +715,7 @@ func runVirus(path string) {
 	i18n.Green("Copy successful.")
 }
 
-func runBuild(target string) {
+func runBuild(target string, extraArgs []string) {
 	cwd, _ := os.Getwd()
 	info, err := detectProject(cwd)
 	if err != nil {
@@ -719,12 +724,42 @@ func runBuild(target string) {
 	}
 
 	i18n.Green("Building project: %s (%s)", info.Framework, info.Language)
-	err = build.BuildProject(info.Framework, info.Language, info.LanguageVersion, buildOutput, target)
+	err = build.BuildProject(info.Framework, info.Language, info.LanguageVersion, buildOutput, target, extraArgs)
 	if err != nil {
 		i18n.Red("Build failed: %v", err)
 		return
 	}
 	i18n.Green("Build successful.")
+}
+
+// splitTargetArgs делит позиционные аргументы команд run/build на
+// необязательную цель (до разделителя --) и аргументы, пробрасываемые
+// в запускаемую или собираемую команду (после --).
+func splitTargetArgs(cmd *cobra.Command, args []string) (target string, extra []string) {
+	dash := cmd.ArgsLenAtDash()
+	if dash < 0 {
+		dash = len(args)
+	}
+	if dash > 0 {
+		target = args[0]
+	}
+	if dash < len(args) {
+		extra = args[dash:]
+	}
+	return target, extra
+}
+
+// validateTargetArgs допускает не более одной цели до разделителя --.
+// Аргументы после -- не ограничиваются: они пробрасываются в команду.
+func validateTargetArgs(cmd *cobra.Command, args []string) error {
+	before := len(args)
+	if dash := cmd.ArgsLenAtDash(); dash >= 0 {
+		before = dash
+	}
+	if before > 1 {
+		return fmt.Errorf("accepts at most 1 target before \"--\", received %d", before)
+	}
+	return nil
 }
 
 func runDebug(params []string) {

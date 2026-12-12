@@ -16,12 +16,12 @@ import (
 // target — необязательный явно указанный путь к конкретному файлу
 // или директории. При пустом значении цель определяется
 // автоматически по main-файлам проекта.
-func BuildProject(framework, language, version, output, target string) error {
+func BuildProject(framework, language, version, output, target string, extraArgs []string) error {
 	switch language {
 	case "go":
-		return buildGo(version, output, target)
+		return buildGo(version, output, target, extraArgs)
 	case "javascript":
-		return buildNode()
+		return buildNode(extraArgs)
 	default:
 		i18n.Printf("Build not required for language %s\n", language)
 		return nil
@@ -29,7 +29,7 @@ func BuildProject(framework, language, version, output, target string) error {
 }
 
 // buildGo собирает Go проект.
-func buildGo(version, output, target string) error {
+func buildGo(version, output, target string, extraArgs []string) error {
 	runtimePath, err := toolchain.ResolveRuntime("go", version)
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func buildGo(version, output, target string) error {
 	output = resolveOutput(target, output)
 
 	i18n.Printf("Build %s to %s...\n", target, output)
-	cmd := exec.Command(runtimePath, "build", "-o", output, target)
+	cmd := exec.Command(runtimePath, buildGoBuildArgs(output, target, extraArgs)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -60,16 +60,24 @@ func buildGo(version, output, target string) error {
 }
 
 // buildNode собирает Node.js проект
-func buildNode() error {
+func buildNode(extraArgs []string) error {
 	if _, err := os.Stat(common.PackageFile); err != nil {
 		return errors.New(i18n.T("package.json not found"))
 	}
-	// Проверяем, есть ли скрипт build
-	cmd := exec.Command("npm", "run", "build")
+	cmd := exec.Command("npm", common.NpmScriptArgs("build", extraArgs)...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	i18n.Printf("Running npm run build...\n")
 	return cmd.Run()
+}
+
+// buildGoBuildArgs формирует аргументы go build:
+// build -o <output> [extra...] <target>. Флаги сборки должны идти перед
+// пакетом, поэтому пробрасываемые аргументы вставляются до цели.
+func buildGoBuildArgs(output, target string, extraArgs []string) []string {
+	args := []string{"build", "-o", output}
+	args = append(args, extraArgs...)
+	return append(args, target)
 }
 
 // outputName возвращает имя выходного файла на основе цели сборки.

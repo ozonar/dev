@@ -116,6 +116,18 @@ func RunCommandWithOutput(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// NpmScriptArgs формирует аргументы запуска npm-скрипта:
+// run <script> [-- extra...]. Разделитель -- обязателен, иначе npm примет
+// переданные аргументы за свои, а не пробросит их в скрипт.
+func NpmScriptArgs(script string, extra []string) []string {
+	args := []string{"run", script}
+	if len(extra) == 0 {
+		return args
+	}
+	args = append(args, "--")
+	return append(args, extra...)
+}
+
 // FindGoMainOptions параметры для поиска main-файлов Go.
 type FindGoMainOptions struct {
 	SearchInCmdFirst bool     // сначала искать в cmd/

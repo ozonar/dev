@@ -1,6 +1,9 @@
 package build
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestResolveOutput проверяет выбор имени выходного файла с учётом флага -o
 func TestResolveOutput(t *testing.T) {
@@ -44,5 +47,17 @@ func TestOutputName(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("outputName(%q) = %q, want %q", tt.target, got, tt.want)
 		}
+	}
+}
+
+// TestBuildGoBuildArgs проверяет, что пробрасываемые флаги сборки вставляются
+// до цели: go build требует флаги перед пакетом, иначе примет их за имя пакета.
+func TestBuildGoBuildArgs(t *testing.T) {
+	if got := strings.Join(buildGoBuildArgs("out", "./cmd/prod", nil), " "); got != "build -o out ./cmd/prod" {
+		t.Errorf("без extra: %q, want %q", got, "build -o out ./cmd/prod")
+	}
+	got := strings.Join(buildGoBuildArgs("out", "./cmd/prod", []string{"-ldflags=-s", "-tags=prod"}), " ")
+	if want := "build -o out -ldflags=-s -tags=prod ./cmd/prod"; got != want {
+		t.Errorf("с extra: %q, want %q", got, want)
 	}
 }

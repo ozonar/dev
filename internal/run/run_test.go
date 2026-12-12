@@ -353,3 +353,16 @@ func TestRunPythonTargetUnsupported(t *testing.T) {
 		t.Errorf("сообщение об ошибке должно содержать 'target is not supported', получили: %v", err)
 	}
 }
+
+// TestBuildGoRunArgs проверяет, что аргументы программы после -- добавляются
+// в конец команды go run без разделителя --: go останавливает разбор своих
+// флагов на пакете и передаёт хвост программе как есть.
+func TestBuildGoRunArgs(t *testing.T) {
+	if got := strings.Join(buildGoRunArgs("./cmd/prod", nil), " "); got != "run ./cmd/prod" {
+		t.Errorf("без extra: %q, want %q", got, "run ./cmd/prod")
+	}
+	got := strings.Join(buildGoRunArgs("./cmd/prod", []string{"--verbose", "--config=x"}), " ")
+	if want := "run ./cmd/prod --verbose --config=x"; got != want {
+		t.Errorf("с extra: %q, want %q", got, want)
+	}
+}
