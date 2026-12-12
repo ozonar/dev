@@ -562,6 +562,8 @@
   "Copy itself to remote server": "Копирование себя на удалённый сервер",
   "Build the project": "Сборка проекта",
   "Run unit tests": "Запуск юнит-тестов",
+  "Run the Go toolchain for the current project": "Запуск тулчейна Go для текущего проекта",
+  "Run the PHP runtime for the current project": "Запуск рантайма PHP для текущего проекта",
   "Run the project under a debugger": "Запуск проекта под отладчиком",
   "Run database migrations": "Запуск миграций базы данных",
   "Show migration status with lock analysis": "Статус миграций с анализом блокировок",
@@ -578,6 +580,8 @@
   "AI-powered code review": "AI-ревью кода",
 
   "=== Описания команд cobra (Long) ===": "",
+  "Run the Go toolchain with the given arguments.\n\nThe current project is analyzed and the matching Go runtime is used: the\nsystem Go from PATH when its version fits, otherwise the required version\nis downloaded into dev-command. All arguments are passed to go unchanged.": "Запуск тулчейна Go с указанными аргументами.\n\nТекущий проект анализируется, и используется подходящий рантайм Go:\nсистемный Go из PATH, если его версия подходит, иначе требуемая версия\nскачивается в dev-command. Все аргументы передаются в go как есть.",
+  "Run the PHP runtime with the given arguments.\n\nThe current project is analyzed and the matching PHP runtime is used: the\nsystem PHP from PATH when its version fits, otherwise the required version\nis downloaded into dev-command. All arguments are passed to php unchanged.": "Запуск рантайма PHP с указанными аргументами.\n\nТекущий проект анализируется, и используется подходящий рантайм PHP:\nсистемный PHP из PATH, если его версия подходит, иначе требуемая версия\nскачивается в dev-command. Все аргументы передаются в php как есть.",
   "A CLI tool to analyze, manage, and run development projects.": "CLI-инструмент для анализа, управления и запуска проектов разработки.",
   "Run the project's dev server. Optionally specify a port number as an argument or use --port flag.": "Запуск dev-сервера проекта. Порт можно указать позиционным аргументом или флагом --port.",
   "Install copies the dev executable (or a specified file) to a system directory.\nIf no file argument is provided, installs the currently running dev binary.\nYou will be prompted to choose installation directory: /usr/local/bin (default) or ~/bin.": "Установка копирует исполняемый файл dev (или указанный файл) в системную директорию.\nЕсли файл не указан, устанавливается текущий запущенный бинарник dev.\nБудет предложено выбрать директорию установки: /usr/local/bin (по умолчанию) или ~/bin.",

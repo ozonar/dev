@@ -27,6 +27,7 @@ import (
 	"dev/internal/prompt"
 	"dev/internal/recipe"
 	"dev/internal/run"
+	"dev/internal/runner"
 	"dev/internal/unit"
 	"dev/internal/update"
 	"dev/internal/version"
@@ -309,6 +310,38 @@ Extra arguments are passed to the test runner, for example:
 	},
 }
 
+// goCmd запускает go-раннер проекта с пробросом аргументов без разбора
+// cobra: DisableFlagParsing позволяет передать флаги вида "-o" как есть.
+var goCmd = &cobra.Command{
+	Use:   "go [args...]",
+	Short: "Run the Go toolchain for the current project",
+	Long: `Run the Go toolchain with the given arguments.
+
+The current project is analyzed and the matching Go runtime is used: the
+system Go from PATH when its version fits, otherwise the required version
+is downloaded into dev-command. All arguments are passed to go unchanged.`,
+	DisableFlagParsing: true,
+	Run: func(cmd *cobra.Command, args []string) {
+		runTool(cmd, "go", args)
+	},
+}
+
+// phpCmd запускает php-раннер проекта с пробросом аргументов без разбора
+// cobra: DisableFlagParsing позволяет передать флаги вида "-S" как есть.
+var phpCmd = &cobra.Command{
+	Use:   "php [args...]",
+	Short: "Run the PHP runtime for the current project",
+	Long: `Run the PHP runtime with the given arguments.
+
+The current project is analyzed and the matching PHP runtime is used: the
+system PHP from PATH when its version fits, otherwise the required version
+is downloaded into dev-command. All arguments are passed to php unchanged.`,
+	DisableFlagParsing: true,
+	Run: func(cmd *cobra.Command, args []string) {
+		runTool(cmd, "php", args)
+	},
+}
+
 // runUnit запускает юнит-тесты проекта.
 // Дополнительные аргументы пробрасываются в выбранный тестовый раннер.
 func runUnit(args []string) {
@@ -328,6 +361,20 @@ func runUnit(args []string) {
 	}
 	if err := unit.Run(opts); err != nil {
 		i18n.Red("Unit tests failed: %v", err)
+	}
+}
+
+// runTool запускает раннер указанного языка с пробросом аргументов.
+// При DisableFlagParsing cobra не обрабатывает -h/--help, поэтому справку
+// команды показываем вручную.
+func runTool(cmd *cobra.Command, language string, args []string) {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		_ = cmd.Help()
+		return
+	}
+	if err := runner.Run(language, args); err != nil {
+		i18n.Red("Error: %v", err)
+		os.Exit(1)
 	}
 }
 
@@ -1295,6 +1342,8 @@ func main() {
 	rootCmd.AddCommand(virusCmd)
 	rootCmd.AddCommand(buildCmd)
 	rootCmd.AddCommand(unitCmd)
+	rootCmd.AddCommand(goCmd)
+	rootCmd.AddCommand(phpCmd)
 	rootCmd.AddCommand(debugCmd)
 	rootCmd.AddCommand(migrateCmd)
 	rootCmd.AddCommand(dbCmd)
