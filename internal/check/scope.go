@@ -347,11 +347,12 @@ func diffBranchText(branch string, paths []string) string {
 	if !ok {
 		return ""
 	}
-	out, err := gitOutput(append([]string{"diff", ref + "...HEAD"}, pathArgs...)...)
-	if err != nil {
-		return ""
+	var sb strings.Builder
+	if out, err := gitOutput(append([]string{"diff", ref + "...HEAD"}, pathArgs...)...); err == nil {
+		sb.WriteString(out)
 	}
-	return out
+	sb.WriteString(changedDiffText(paths))
+	return sb.String()
 }
 
 // ScopeAll возвращает объём "весь код".
@@ -446,7 +447,9 @@ func diffWithBranch(branch string) []string {
 	if err != nil {
 		return nil
 	}
-	return uniqueSorted(filterVendor(lines(out)))
+	files := lines(out)
+	files = append(files, changedFiles()...)
+	return uniqueSorted(filterVendor(files))
 }
 
 // vendorDirNames — имена каталогов вендоров, которые не должны попадать

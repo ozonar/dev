@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -460,5 +461,55 @@ func TestChangedDiffTextIncludesUntracked(t *testing.T) {
 	}
 	if !strings.Contains(text, "new file") {
 		t.Errorf("changedDiffText has no new-file marker:\n%s", text)
+	}
+}
+
+// TestDiffBranchTextIncludesUntracked проверяет, что при сравнении с веткой
+// в ревью попадают незакоммиченные новые файлы: иначе локальная работа,
+// не добавленная в git, терялась бы из проверки ветки.
+func TestDiffBranchTextIncludesUntracked(t *testing.T) {
+	tmp := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "user.name", "Test"},
+	} {
+		if err := gitRun(tmp, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+	writeFile(t, filepath.Join(tmp, "main.go"), "package main\n")
+	if err := gitRun(tmp, "add", "."); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	if err := gitRun(tmp, "commit", "-qm", "init"); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+	// Отдельная ветка для сравнения: не зависим от имени ветки по умолчанию.
+	if err := gitRun(tmp, "checkout", "-q", "-b", "base"); err != nil {
+		t.Fatalf("git checkout -b base: %v", err)
+	}
+	writeFile(t, filepath.Join(tmp, "new.go"), "package main\n\nfunc New() {}\n")
+
+	oldDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer func() { _ = os.Chdir(oldDir) }()
+
+	files := diffWithBranch("base")
+	if !slices.Contains(files, "new.go") {
+		t.Errorf("diffWithBranch(base) = %v, want it to include new.go", files)
+	}
+
+	text := diffBranchText("base", files)
+	if !strings.Contains(text, "func New() {}") {
+		t.Errorf("diffBranchText(base) does not include untracked file content:\n%s", text)
+	}
+	if !strings.Contains(text, "new file") {
+		t.Errorf("diffBranchText(base) has no new-file marker:\n%s", text)
 	}
 }
