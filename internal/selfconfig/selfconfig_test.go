@@ -3,6 +3,7 @@ package selfconfig
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,5 +111,12 @@ func TestReadFileIgnoresCommentsAndEmptyLines(t *testing.T) {
 	}
 	if _, ok := values["invalid"]; ok {
 		t.Error("ReadFile() parsed a line without '='")
+	}
+}
+
+func TestDefaultTemplateHasExplicitRecipeRepo(t *testing.T) {
+	want := KeyRecipeRepo + "=" + DefaultRecipeRepo
+	if !strings.Contains(DefaultTemplate(), want) {
+		t.Errorf("DefaultTemplate() does not contain %q", want)
 	}
 }

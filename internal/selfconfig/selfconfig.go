@@ -23,6 +23,11 @@ const (
 	UserPath = "~/" + DirName + "/main.conf"
 	// EtcPath — системный конфиг (используется, если пользовательского нет).
 	EtcPath = "/etc/" + DirName + "/main.conf"
+
+	// DefaultRecipeRepo — репозиторий рецептов, используемый по умолчанию.
+	// Каноническое значение задано здесь, чтобы шаблон конфига и код
+	// рецептов ссылались на один источник.
+	DefaultRecipeRepo = "https://raw.githubusercontent.com/ozonar/dev-recipe/main"
 )
 
 // Ключи параметров main.conf. Это единственное место, где заданы имена
@@ -50,7 +55,7 @@ var Params = []Param{
 	{KeyLLMEndpoint, "OpenAI-compatible API endpoint (e.g. https://3qa.ru/api/v1/chat/completions)", ""},
 	{KeyLLMToken, "API token for LLM access", ""},
 	{KeyLLMModel, "Model name (e.g. deepseek/deepseek-v3.2)", ""},
-	{KeyRecipeRepo, "Recipe repository: local path or HTTP(S) base URL containing repository.yml and the recipes/ directory. Leave empty to use the built-in default repository.", ""},
+	{KeyRecipeRepo, "Recipe repository: local path or HTTP(S) base URL containing repository.yml and the recipes/ directory.", DefaultRecipeRepo},
 }
 
 // DefaultTemplate возвращает содержимое main.conf, создаваемое при первом

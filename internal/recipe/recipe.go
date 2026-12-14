@@ -23,8 +23,8 @@ import (
 )
 
 const (
-	// DefaultRepo — база репозитория рецептов по умолчанию (raw-доступ GitHub).
-	DefaultRepo = "https://raw.githubusercontent.com/ozonar/dev-recipe/main"
+	// DefaultRepo — база репозитория рецептов по умолчанию
+	DefaultRepo = selfconfig.DefaultRecipeRepo
 	// IndexFile — имя индекса рецептов в корне репозитория.
 	IndexFile = "repository.yml"
 	// RecipesDir — папка с файлами рецептов в репозитории.
