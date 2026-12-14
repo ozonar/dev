@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"dev/internal/ai"
+	"dev/internal/i18n"
 )
 
 // writeTempFile создаёт файл с заданным содержимым и возвращает его
@@ -511,5 +512,165 @@ func TestDiffBranchTextIncludesUntracked(t *testing.T) {
 	}
 	if !strings.Contains(text, "new file") {
 		t.Errorf("diffBranchText(base) has no new-file marker:\n%s", text)
+	}
+}
+
+// initGitRepo создаёт пустой git-репозиторий с настроенным пользователем.
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "user.name", "Test"},
+	} {
+		if err := gitRun(dir, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+}
+
+// chdirTemp переходит в dir и возвращает прежнюю рабочую директорию.
+func chdirTemp(t *testing.T, dir string) string {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	return old
+}
+
+// optionKinds возвращает типы вариантов объёма.
+func optionKinds(options []scopeOption) []scopeKind {
+	kinds := make([]scopeKind, 0, len(options))
+	for _, o := range options {
+		kinds = append(kinds, o.kind)
+	}
+	return kinds
+}
+
+// optionLabels возвращает названия вариантов объёма.
+func optionLabels(options []scopeOption) []string {
+	labels := make([]string, 0, len(options))
+	for _, o := range options {
+		labels = append(labels, o.label)
+	}
+	return labels
+}
+
+// TestBranchOptionsSkipsCurrentBranch проверяет, что вариант сравнения
+// с текущей веткой не показывается: сравнивать ветку саму с собой нечего.
+func TestBranchOptionsSkipsCurrentBranch(t *testing.T) {
+	tmp := t.TempDir()
+	initGitRepo(t, tmp)
+	writeFile(t, filepath.Join(tmp, "a.go"), "package a\n")
+	if err := gitRun(tmp, "add", "."); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	if err := gitRun(tmp, "commit", "-qm", "init"); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+
+	oldDir := chdirTemp(t, tmp)
+	defer func() { _ = os.Chdir(oldDir) }()
+
+	current := currentBranch()
+	if current == "" {
+		t.Fatal("currentBranch() пуста внутри git-репозитория")
+	}
+	// Создаём ещё одну базовую ветку, отличную от текущей.
+	other := ""
+	for _, b := range baseBranchCandidates {
+		if b != current {
+			other = b
+			break
+		}
+	}
+	if other == "" {
+		t.Fatalf("нет базовой ветки-кандидата кроме текущей %q", current)
+	}
+	if err := gitRun(tmp, "branch", other); err != nil {
+		t.Fatalf("git branch %s: %v", other, err)
+	}
+
+	var branches []string
+	for _, o := range branchOptions() {
+		branches = append(branches, o.branch)
+	}
+	if slices.Contains(branches, current) {
+		t.Errorf("branchOptions() включает текущую ветку %q: %v", current, branches)
+	}
+	if !slices.Contains(branches, other) {
+		t.Errorf("branchOptions() не содержит %q: %v", other, branches)
+	}
+}
+
+// TestScopeOptionsForAIHideChangedWithoutChanges проверяет, что при отсутствии
+// незакоммиченных изменений варианты изменённого кода скрыты, а названия
+// коммитов не содержат префикса "Changed code".
+func TestScopeOptionsForAIHideChangedWithoutChanges(t *testing.T) {
+	i18n.SetLang("en")
+	t.Cleanup(func() { i18n.SetLang("") })
+
+	tmp := t.TempDir()
+	initGitRepo(t, tmp)
+	writeFile(t, filepath.Join(tmp, "a.go"), "package a\n")
+	if err := gitRun(tmp, "add", "."); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	if err := gitRun(tmp, "commit", "-qm", "init"); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+
+	oldDir := chdirTemp(t, tmp)
+	defer func() { _ = os.Chdir(oldDir) }()
+
+	options := scopeOptionsForAI()
+	kinds := optionKinds(options)
+	if slices.Contains(kinds, scopeChanged) || slices.Contains(kinds, scopeFiles) {
+		t.Errorf("scopeOptionsForAI() показывает варианты изменённого кода без изменений: %v", kinds)
+	}
+	labels := optionLabels(options)
+	if !slices.Contains(labels, "1 commit") {
+		t.Errorf("commit1 label без изменений = %v, ожидался %q", labels, "1 commit")
+	}
+	for _, label := range labels {
+		if strings.Contains(label, "Changed code") {
+			t.Errorf("label %q содержит %q без изменений", label, "Changed code")
+		}
+	}
+}
+
+// TestScopeOptionsForAIShowChangedWithChanges проверяет, что при наличии
+// незакоммиченных изменений варианты изменённого кода и префикс в названиях
+// коммитов возвращаются.
+func TestScopeOptionsForAIShowChangedWithChanges(t *testing.T) {
+	i18n.SetLang("en")
+	t.Cleanup(func() { i18n.SetLang("") })
+
+	tmp := t.TempDir()
+	initGitRepo(t, tmp)
+	writeFile(t, filepath.Join(tmp, "a.go"), "package a\n")
+	if err := gitRun(tmp, "add", "."); err != nil {
+		t.Fatalf("git add: %v", err)
+	}
+	if err := gitRun(tmp, "commit", "-qm", "init"); err != nil {
+		t.Fatalf("git commit: %v", err)
+	}
+	writeFile(t, filepath.Join(tmp, "a.go"), "package a\n\nvar X = 1\n")
+
+	oldDir := chdirTemp(t, tmp)
+	defer func() { _ = os.Chdir(oldDir) }()
+
+	options := scopeOptionsForAI()
+	kinds := optionKinds(options)
+	if !slices.Contains(kinds, scopeChanged) || !slices.Contains(kinds, scopeFiles) {
+		t.Errorf("scopeOptionsForAI() не показывает варианты изменённого кода при наличии изменений: %v", kinds)
+	}
+	labels := optionLabels(options)
+	if !slices.Contains(labels, "Changed code + 1 commit") {
+		t.Errorf("commit1 label с изменениями = %v, ожидался %q", labels, "Changed code + 1 commit")
 	}
 }

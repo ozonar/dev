@@ -73,8 +73,12 @@ var baseBranchCandidates = []string{"develop", "main", "master"}
 // branchOptions возвращает варианты "Diff with <branch>" для существующих
 // базовых веток. Вне git или при отсутствии веток список пуст.
 func branchOptions() []scopeOption {
+	current := currentBranch()
 	var options []scopeOption
 	for _, branch := range baseBranchCandidates {
+		if branch == current {
+			continue
+		}
 		if _, ok := branchRef(branch); !ok {
 			continue
 		}
@@ -87,27 +91,55 @@ func branchOptions() []scopeOption {
 	return options
 }
 
-// scopeOptions возвращает список вариантов выбора объёма проверки.
-func scopeOptions() []scopeOption {
-	options := []scopeOption{
-		{kind: scopeChanged, label: i18n.T("Changed code")},
-		{kind: scopeCommit1, label: i18n.T("Changed code + 1 commit")},
-		{kind: scopeCommit2, label: i18n.T("Changed code + 2 commits")},
-		{kind: scopeCommit3, label: i18n.T("Changed code + 3 commits")},
-		{kind: scopeAll, label: i18n.T("All code")},
+// commitScopeOptions возвращает варианты объёма по последним коммитам.
+// Название собирается из общего ключа "Changed code" и суффикса с числом
+// коммитов: префикс "Changed code + " добавляется только при наличии
+// незакоммиченных изменений, иначе остаётся только суффикс.
+func commitScopeOptions(hasChanges bool) []scopeOption {
+	commits := []struct {
+		kind   scopeKind
+		suffix string
+	}{
+		{scopeCommit1, "1 commit"},
+		{scopeCommit2, "2 commits"},
+		{scopeCommit3, "3 commits"},
 	}
+	options := make([]scopeOption, 0, len(commits))
+	for _, c := range commits {
+		label := i18n.T(c.suffix)
+		if hasChanges {
+			label = i18n.T("Changed code") + " + " + label
+		}
+		options = append(options, scopeOption{kind: c.kind, label: label})
+	}
+	return options
+}
+
+// scopeOptions возвращает список вариантов выбора объёма проверки.
+// Вариант "Changed code" скрывается, если незакоммиченных изменений нет.
+func scopeOptions() []scopeOption {
+	hasChanges := len(changedFiles()) > 0
+	var options []scopeOption
+	if hasChanges {
+		options = append(options, scopeOption{kind: scopeChanged, label: i18n.T("Changed code")})
+	}
+	options = append(options, commitScopeOptions(hasChanges)...)
+	options = append(options, scopeOption{kind: scopeAll, label: i18n.T("All code")})
 	return append(options, branchOptions()...)
 }
 
-// scopeOptionsForAI возвращает варианты объёма для AI-ревью.
+// scopeOptionsForAI возвращает варианты объёма для AI-ревью. Как и при
+// статической проверке, варианты без изменённого кода скрываются.
 func scopeOptionsForAI() []scopeOption {
-	options := []scopeOption{
-		{kind: scopeChanged, label: i18n.T("Changed code")},
-		{kind: scopeFiles, label: i18n.T("Changed files")},
-		{kind: scopeCommit1, label: i18n.T("Changed code + 1 commit")},
-		{kind: scopeCommit2, label: i18n.T("Changed code + 2 commits")},
-		{kind: scopeCommit3, label: i18n.T("Changed code + 3 commits")},
+	hasChanges := len(changedFiles()) > 0
+	var options []scopeOption
+	if hasChanges {
+		options = append(options,
+			scopeOption{kind: scopeChanged, label: i18n.T("Changed code")},
+			scopeOption{kind: scopeFiles, label: i18n.T("Changed files")},
+		)
 	}
+	options = append(options, commitScopeOptions(hasChanges)...)
 	return append(options, branchOptions()...)
 }
 
@@ -334,6 +366,17 @@ func branchRef(branch string) (string, bool) {
 		return branch, true
 	}
 	return "", false
+}
+
+// currentBranch возвращает имя текущей ветки или пустую строку, если HEAD
+// оторван (detached HEAD) или текущая директория вне git. Пустая строка
+// безопасна: тогда ни одна базовая ветка не считается текущей.
+func currentBranch() string {
+	out, err := gitOutput("symbolic-ref", "--quiet", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // diffBranchText возвращает текст изменений текущей ветки относительно branch,

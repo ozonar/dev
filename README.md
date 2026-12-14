@@ -1,6 +1,6 @@
 # Dev CLI Tool
 
-A command-line tool to assist with development tasks: run and build projects, static and llm-specific review code, interact with LLM, explore databases, view logs, run migrations, clear caches, run unit tests, prepare environments, manage Docker, use recipes, check ports and make HTTP requests.
+Dev is a toolchain that provides a unified interface for working with various language web environments (PHP, Go, Python and JavaScript/Node.js are supported), enabling you to run and build projects, run static and LLM-specific code review, interact with an LLM, explore databases, view logs, run migrations, clear caches, run unit tests, prepare environments, manage Docker, use recipes, check ports and make HTTP requests.
 
 ## Features
 
