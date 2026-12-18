@@ -1392,6 +1392,7 @@ func main() {
 	rootCmd.AddCommand(selfCommandCmd)
 	rootCmd.AddCommand(recipeCmd)
 	rootCmd.AddCommand(aiCmd)
+	rootCmd.AddCommand(ragCmd)
 	rootCmd.AddCommand(checkCmd)
 	checkCmd.AddCommand(checkFixCmd)
 	checkCmd.AddCommand(checkAICmd)

@@ -34,6 +34,14 @@ Dev is a toolchain that provides a unified interface for working with various la
   - Interactive loop: execute commands one by one or refine the request
   - Configuration via `~/dev-command/main.conf` or `/etc/dev-command/main.conf`
 
+- **`dev rag [question]`** – Semantic code search and Q&A over a local project index:
+  - Without arguments: shows the index status and a maintenance menu (index, update, clear)
+  - With a question: ensures the index is up to date, retrieves the most relevant code fragments and answers with the LLM
+  - `--raw` prints the raw retrieval results without the LLM answer (intended for agents)
+  - `--top N` sets the number of fragments to retrieve (default 5)
+  - Embeddings are configured via `EMBED_ENDPOINT`, `EMBED_TOKEN` and `EMBED_MODEL` in the dev config; `EMBED_ENDPOINT` must be an OpenAI-compatible `/v1/embeddings` URL (model defaults to `openai/text-embedding-3-small`)
+  - The index (SQLite) and the shared embedding cache live under `~/dev-command/rag/`; running from a parent folder of several projects builds a single cross-project index
+
 - **`dev db`** – Interactive database explorer: analyze databases in the project, connect, list tables, and view data.
 
 - **`dev logs`** – Find log files and Docker container logs, then open them in `lnav` (interactive selection)
@@ -189,6 +197,9 @@ dev review ai           # AI code review of the changed code
 dev review ai --branch=main  # AI review of the diff with main (CI)
 dev --lang=ru review ai      # interface and AI review in Russian
 dev ai "install npm"    # ask AI to generate commands
+dev rag                 # show index status and maintenance menu
+dev rag "where is auth handled?"   # semantic search + LLM answer
+dev rag "token validation" --raw   # raw retrieval results (for agents)
 dev db                  # interactive database explorer
 dev logs                # show logs
 dev migrate             # run database migrations

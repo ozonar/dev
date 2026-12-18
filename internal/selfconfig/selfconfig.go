@@ -37,6 +37,9 @@ const (
 	KeyLLMEndpoint   = "LLM_ENDPOINT"
 	KeyLLMToken      = "LLM_TOKEN"
 	KeyLLMModel      = "LLM_MODEL"
+	KeyEmbedEndpoint = "EMBED_ENDPOINT"
+	KeyEmbedToken    = "EMBED_TOKEN"
+	KeyEmbedModel    = "EMBED_MODEL"
 	KeyRecipeRepo    = "RECIPE_REPO"
 )
 
@@ -55,6 +58,9 @@ var Params = []Param{
 	{KeyLLMEndpoint, "OpenAI-compatible API endpoint (e.g. https://3qa.ru/api/v1/chat/completions)", ""},
 	{KeyLLMToken, "API token for LLM access", ""},
 	{KeyLLMModel, "Model name (e.g. deepseek/deepseek-v3.2)", ""},
+	{KeyEmbedEndpoint, "OpenAI-compatible embeddings endpoint (e.g. https://3qa.ru/api/v1/embeddings)", ""},
+	{KeyEmbedToken, "API token for embeddings. Empty = reuse LLM_TOKEN (omit for local servers without auth)", ""},
+	{KeyEmbedModel, "Embedding model name (e.g. openai/text-embedding-3-small)", "openai/text-embedding-3-small"},
 	{KeyRecipeRepo, "Recipe repository: local path or HTTP(S) base URL containing repository.yml and the recipes/ directory.", DefaultRecipeRepo},
 }
 
