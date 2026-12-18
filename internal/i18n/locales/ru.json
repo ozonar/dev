@@ -342,6 +342,7 @@
   "changed code + 2 commits": "изменённый код + 2 коммита",
   "changed code + 3 commits": "изменённый код + 3 коммита",
   "unsupported commit count %d: expected 1 to 3": "Неподдерживаемое число коммитов %d: ожидается от 1 до 3",
+  "git repository is required for this scope": "для этого объёма требуется git-репозиторий",
   "all code": "весь код",
   "Select scope:": "Выберите объём:",
   "Select [%d]: ": "Выберите [%d]: ",

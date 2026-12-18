@@ -1284,7 +1284,10 @@ func applyCheckScopeFlags(opts *check.Options) error {
 		}
 		opts.Scope = &s
 	case checkCode:
-		s := check.ScopeChanged()
+		s, err := check.ScopeChanged()
+		if err != nil {
+			return err
+		}
 		opts.Scope = &s
 	default:
 		opts.Interactive = true

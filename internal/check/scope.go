@@ -1,6 +1,7 @@
 package check
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -117,7 +118,11 @@ func commitScopeOptions(hasChanges bool) []scopeOption {
 
 // scopeOptions возвращает список вариантов выбора объёма проверки.
 // Вариант "Changed code" скрывается, если незакоммиченных изменений нет.
+// Вне git доступен только весь код.
 func scopeOptions() []scopeOption {
+	if !hasGit() {
+		return []scopeOption{{kind: scopeAll, label: i18n.T("All code")}}
+	}
 	hasChanges := len(changedFiles()) > 0
 	var options []scopeOption
 	if hasChanges {
@@ -130,7 +135,11 @@ func scopeOptions() []scopeOption {
 
 // scopeOptionsForAI возвращает варианты объёма для AI-ревью. Как и при
 // статической проверке, варианты без изменённого кода скрываются.
+// Вне git доступных объёмов нет.
 func scopeOptionsForAI() []scopeOption {
+	if !hasGit() {
+		return nil
+	}
 	hasChanges := len(changedFiles()) > 0
 	var options []scopeOption
 	if hasChanges {
@@ -156,32 +165,26 @@ func defaultScopeKind() scopeKind {
 
 // buildScope формирует Scope по выбранному варианту. Файлы из папок вендоров
 // исключаются как из списка файлов, так и из текста diff.
-// Вне git история изменений недоступна, поэтому любой вид без базовой ветки
-// означает весь код: иначе проверять было бы нечего.
 func buildScope(opt scopeOption) Scope {
 	if opt.kind == scopeBranch {
 		return buildBranchScope(opt.branch)
 	}
-	kind := opt.kind
-	if !hasGit() {
-		kind = scopeAll
-	}
-	switch kind {
+	switch opt.kind {
 	case scopeChanged:
 		files := changedFiles()
-		return makeScope(kind, i18n.T("changed code"), files, changedDiffText(files))
+		return makeScope(scopeChanged, i18n.T("changed code"), files, changedDiffText(files))
 	case scopeFiles:
 		files := changedFiles()
-		return makeScope(kind, i18n.T("changed files"), files, changedDiffText(files))
+		return makeScope(scopeFiles, i18n.T("changed files"), files, changedDiffText(files))
 	case scopeCommit1:
 		files := filesSinceCommit(1)
-		return makeScope(kind, i18n.T("changed code + 1 commit"), files, diffSinceCommitText(1, files))
+		return makeScope(scopeCommit1, i18n.T("changed code + 1 commit"), files, diffSinceCommitText(1, files))
 	case scopeCommit2:
 		files := filesSinceCommit(2)
-		return makeScope(kind, i18n.T("changed code + 2 commits"), files, diffSinceCommitText(2, files))
+		return makeScope(scopeCommit2, i18n.T("changed code + 2 commits"), files, diffSinceCommitText(2, files))
 	case scopeCommit3:
 		files := filesSinceCommit(3)
-		return makeScope(kind, i18n.T("changed code + 3 commits"), files, diffSinceCommitText(3, files))
+		return makeScope(scopeCommit3, i18n.T("changed code + 3 commits"), files, diffSinceCommitText(3, files))
 	default:
 		files := existingFiles(projectFiles())
 		return Scope{
@@ -404,13 +407,21 @@ func ScopeAll() Scope {
 }
 
 // ScopeChanged возвращает объём "изменённый код".
-func ScopeChanged() Scope {
-	return buildScope(scopeOption{kind: scopeChanged})
+// Вне git возвращается ошибка.
+func ScopeChanged() (Scope, error) {
+	if !hasGit() {
+		return Scope{}, errNoGit()
+	}
+	return buildScope(scopeOption{kind: scopeChanged}), nil
 }
 
 // ScopeCommits возвращает объём "изменённый код + N последних коммитов".
 // выбор одного коммита: иначе проверялся бы не тот объём (fail-closed).
+// Вне git возвращается ошибка.
 func ScopeCommits(n int) (Scope, error) {
+	if !hasGit() {
+		return Scope{}, errNoGit()
+	}
 	var kind scopeKind
 	switch n {
 	case 1:
@@ -426,8 +437,11 @@ func ScopeCommits(n int) (Scope, error) {
 }
 
 // ScopeDiff возвращает объём "разница текущей ветки с branch".
-// Несуществующая ветка — ошибка: иначе на проверку попал бы не тот код.
+// Несуществующая ветка или отсутствие git — ошибка.
 func ScopeDiff(branch string) (Scope, error) {
+	if !hasGit() {
+		return Scope{}, errNoGit()
+	}
 	if _, ok := branchRef(branch); !ok {
 		return Scope{}, fmt.Errorf("branch %q not found", branch)
 	}
@@ -438,6 +452,12 @@ func ScopeDiff(branch string) (Scope, error) {
 // незакоммиченные изменения, иначе весь код.
 func ScopeDefault() Scope {
 	return buildScope(scopeOption{kind: defaultScopeKind()})
+}
+
+// errNoGit сообщает, что объём проверки требует git-истории, но текущая
+// директория не является git-репозиторием.
+func errNoGit() error {
+	return errors.New(i18n.T("git repository is required for this scope"))
 }
 
 // hasGit проверяет, что текущая директория находится в git-репозитории.
@@ -651,8 +671,12 @@ func promptScope() Scope {
 // По умолчанию выбран вариант "Changed code".
 // Для AI-ревью показывается размер отправляемого текста (в символах).
 // При expand подсказка показывает, до какого бюджета текст может вырасти.
-func promptScopeForAI(expand bool, budget int) Scope {
-	return promptScopeWithOptions(scopeOptionsForAI(), scopeChanged, scopeSizeHintForAI(expand, budget))
+func promptScopeForAI(expand bool, budget int) (Scope, error) {
+	options := scopeOptionsForAI()
+	if len(options) == 0 {
+		return Scope{}, errNoGit()
+	}
+	return promptScopeWithOptions(options, scopeChanged, scopeSizeHintForAI(expand, budget)), nil
 }
 
 // promptScopeWithOptions показывает список вариантов выбора и ждёт ответа.
@@ -731,18 +755,6 @@ func scopeText(opt scopeOption) (string, bool) {
 		return "", false
 	}
 	return text, true
-}
-
-// scopeSizeHint возвращает краткое представление размера текста, который
-// будет отправлен на ревью для заданного вида объёма. Возвращает пустую
-// строку, если размер неинформативен (нулевой или текста нет вовсе), —
-// тогда в меню размер не выводится.
-func scopeSizeHint(opt scopeOption) string {
-	text, ok := scopeText(opt)
-	if !ok {
-		return ""
-	}
-	return formatSize(len([]rune(text)))
 }
 
 // scopeSizeHintForAI возвращает подсказку о размере текста для AI-ревью.

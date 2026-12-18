@@ -31,7 +31,10 @@ func RunAI(info *detector.ProjectInfo, opts Options, instruction string) error {
 	i18n.GreenErr("Project: %s (%s)", info.Language, info.Framework)
 
 	// Определяем объём проверки.
-	scope := resolveScopeForAI(opts, budget)
+	scope, err := resolveScopeForAI(opts, budget)
+	if err != nil {
+		return err
+	}
 
 	// Формируем текст для отправки на ревью в зависимости от объёма.
 	text := scope.GetChanges()
@@ -94,15 +97,15 @@ func reviewBudget(budget int) int {
 
 // resolveScopeForAI определяет объём для AI-ревью: явный Scope из флагов,
 // интерактивный выбор без варианта "весь код", либо default.
-func resolveScopeForAI(opts Options, budget int) Scope {
+func resolveScopeForAI(opts Options, budget int) (Scope, error) {
 	if opts.Scope != nil {
-		return *opts.Scope
+		return *opts.Scope, nil
 	}
 	if opts.Interactive {
 		return promptScopeForAI(opts.Expand, budget)
 	}
 	// Без интерактивности берём default (изменённый код или всё, если нет git).
-	return ScopeDefault()
+	return ScopeDefault(), nil
 }
 
 // readScopeFiles читает содержимое файлов из списка и объединяет его в текст.

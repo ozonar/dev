@@ -430,9 +430,9 @@ func TestScopeAll_NoGit(t *testing.T) {
 	}
 }
 
-// TestBuildScope_NoGit проверяет, что вне git любой вид объёма приводится
-// к полному коду: история изменений без репозитория недоступна.
-func TestBuildScope_NoGit(t *testing.T) {
+// TestScopeOptions_NoGit проверяет, что вне git предлагается только полный
+// объём, а объёмы, требующие истории изменений, недоступны.
+func TestScopeOptions_NoGit(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", tmp)
 	writeGoFile(t, filepath.Join(tmp, "main.go"))
@@ -446,31 +446,51 @@ func TestBuildScope_NoGit(t *testing.T) {
 	}
 	defer func() { _ = os.Chdir(old) }()
 
-	kinds := []scopeKind{scopeChanged, scopeFiles, scopeCommit1, scopeCommit2, scopeCommit3}
-	for _, kind := range kinds {
-		scope := buildScope(scopeOption{kind: kind})
-		if scope.kind != scopeAll {
-			t.Errorf("buildScope(kind=%d) outside git kind = %d, want scopeAll", kind, scope.kind)
-		}
-		if len(scope.Files) == 0 {
-			t.Errorf("buildScope(kind=%d) outside git has no files", kind)
-		}
+	options := scopeOptions()
+	if len(options) != 1 || options[0].kind != scopeAll {
+		t.Fatalf("scopeOptions() вне git = %+v, ожидался только scopeAll", options)
 	}
 
-	// Ветка вне git недоступна: ScopeDiff возвращает ошибку, а не подменяет
-	// объём проверки.
+	// Объёмы, требующие git-истории, вне репозитория недоступны.
+	if _, err := ScopeChanged(); err == nil {
+		t.Error("ScopeChanged() вне git должна возвращать ошибку")
+	}
+	if _, err := ScopeCommits(1); err == nil {
+		t.Error("ScopeCommits() вне git должна возвращать ошибку")
+	}
 	if _, err := ScopeDiff("main"); err == nil {
-		t.Error("ScopeDiff outside git should return an error")
+		t.Error("ScopeDiff() вне git должна возвращать ошибку")
 	}
 
-	// Подсказки меню не должны показывать размер для объёма, который вне git
-	// стал полным.
-	changed := scopeOption{kind: scopeChanged}
-	if got := scopeFileHint(changed); got != "" {
-		t.Errorf("scopeFileHint(scopeChanged) outside git = %q, want empty", got)
+	// Полный объём вне git остаётся рабочим и находит файлы в папке.
+	if scope := ScopeAll(); len(scope.Files) == 0 {
+		t.Error("ScopeAll() вне git не нашёл файлов")
 	}
-	if got := scopeSizeHint(changed); got != "" {
-		t.Errorf("scopeSizeHint(scopeChanged) outside git = %q, want empty", got)
+	if scope := ScopeDefault(); scope.kind != scopeAll {
+		t.Errorf("ScopeDefault() вне git kind = %d, ожидался scopeAll", scope.kind)
+	}
+}
+
+// TestScopeOptionsForAI_NoGit проверяет, что вне git у AI-ревью нет
+// доступных объёмов: изменений нет, предлагать нечего.
+func TestScopeOptionsForAI_NoGit(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", tmp)
+
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	defer func() { _ = os.Chdir(old) }()
+
+	if options := scopeOptionsForAI(); len(options) != 0 {
+		t.Errorf("scopeOptionsForAI() вне git = %+v, ожидался пустой список", options)
+	}
+	if _, err := promptScopeForAI(false, 0); err == nil {
+		t.Error("promptScopeForAI() вне git должна возвращать ошибку")
 	}
 }
 
