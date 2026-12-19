@@ -38,6 +38,7 @@ var binaryExts = map[string]bool{
 	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
 	".mp3": true, ".mp4": true, ".mov": true, ".avi": true, ".webm": true,
 	".sqlite": true, ".db": true, ".pyc": true, ".pyo": true,
+	".cache": true,
 }
 
 // IndexStats описывает результат индексации.
@@ -50,7 +51,8 @@ type IndexStats struct {
 
 // Index выполняет полную индексацию проекта в корне root: обходит файлы,
 // разбивает на чанки, получает эмбеддинги (с использованием кэша) и
-// записывает результат, полностью заменяя прежний индекс этого корня.
+// атомарно заменяет прежний индекс этого корня. При сбое прежний индекс
+// остаётся нетронутым.
 func Index(root, model string, emb Embedder) (IndexStats, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -62,34 +64,29 @@ func Index(root, model string, emb Embedder) (IndexStats, error) {
 	}
 	defer func() { _ = store.Close() }()
 
-	if err := store.Reset(); err != nil {
-		return IndexStats{}, err
-	}
-
 	files, err := collectFiles(abs)
 	if err != nil {
 		return IndexStats{}, err
 	}
 
 	var stats IndexStats
+	var plans []FilePlan
 	for _, rel := range files {
 		data, ok := readIndexableFile(abs, rel)
 		if !ok {
 			stats.Skipped++
 			continue
 		}
-		count, err := storeFileChunks(store, rel, data, model, emb)
+		plan, err := prepareFile(store, rel, data, model, emb)
 		if err != nil {
 			return IndexStats{}, err
 		}
+		plans = append(plans, plan)
 		stats.Indexed++
-		stats.Chunks += count
+		stats.Chunks += len(plan.Chunks)
 	}
 
-	if err := store.SetMeta("embed_model", model); err != nil {
-		return IndexStats{}, err
-	}
-	if err := store.SetMeta("indexed_at", strconv.FormatInt(time.Now().Unix(), 10)); err != nil {
+	if err := store.ReplaceAll(plans, indexMeta(model)); err != nil {
 		return IndexStats{}, err
 	}
 	return stats, nil
@@ -100,7 +97,7 @@ func Index(root, model string, emb Embedder) (IndexStats, error) {
 // Файл, переставший быть индексируемым (стал бинарным, крупным или не UTF-8),
 // тоже удаляется из индекса. Если сохранённая модель эмбеддингов отличается
 // от текущей, индекс пересобирается полностью — смешивать векторы разных
-// моделей нельзя.
+// моделей нельзя. Изменения применяются атомарно.
 func Update(root, model string, emb Embedder) (IndexStats, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -134,6 +131,7 @@ func Update(root, model string, emb Embedder) (IndexStats, error) {
 	}
 
 	var stats IndexStats
+	var plans []FilePlan
 	seen := make(map[string]bool, len(files))
 	for _, rel := range files {
 		data, ok := readIndexableFile(abs, rel)
@@ -146,34 +144,39 @@ func Update(root, model string, emb Embedder) (IndexStats, error) {
 		if rec, ok := indexed[rel]; ok && rec.SHA256 == hashBytes(data) {
 			continue // содержимое не изменилось
 		}
-		count, err := storeFileChunks(store, rel, data, model, emb)
+		plan, err := prepareFile(store, rel, data, model, emb)
 		if err != nil {
 			return stats, err
 		}
+		plans = append(plans, plan)
 		stats.Indexed++
-		stats.Chunks += count
+		stats.Chunks += len(plan.Chunks)
 	}
 
+	var removes []string
 	for rel := range indexed {
 		if !seen[rel] {
-			if err := store.DeleteFile(rel); err != nil {
-				return stats, err
-			}
+			removes = append(removes, rel)
 			stats.Removed++
 		}
 	}
 
-	if err := store.SetMeta("embed_model", model); err != nil {
-		return stats, err
-	}
-	if err := store.SetMeta("indexed_at", strconv.FormatInt(time.Now().Unix(), 10)); err != nil {
+	if err := store.ApplyChanges(plans, removes, indexMeta(model)); err != nil {
 		return stats, err
 	}
 	return stats, nil
 }
 
+// indexMeta формирует служебные параметры завершённого индекса.
+func indexMeta(model string) map[string]string {
+	return map[string]string{
+		"embed_model": model,
+		"indexed_at":  strconv.FormatInt(time.Now().Unix(), 10),
+	}
+}
+
 // collectFiles возвращает относительные пути всех файлов проекта, исключая
-// вендорские и служебные каталоги (общий обход common).
+// вендорские, служебные и скрытые каталоги (общий обход common).
 func collectFiles(root string) ([]string, error) {
 	var files []string
 	err := common.WalkWithExclusions(root, func(path string, info os.FileInfo, err error) error {
@@ -186,18 +189,37 @@ func collectFiles(root string) ([]string, error) {
 		}
 		files = append(files, filepath.ToSlash(rel))
 		return nil
-	}, nil)
+	}, skipDir)
 	if err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
+// skipDir пропускает служебные каталоги: из общего списка common (вендоры,
+// кэш, артефакты сборки) и скрытые каталоги — их имена начинаются с точки
+// (.git, .idea, .vscode и т.п.).
+func skipDir(path string, info os.FileInfo) bool {
+	if !info.IsDir() {
+		return false
+	}
+	base := filepath.Base(path)
+	return common.SkipDirs[base] || strings.HasPrefix(base, ".")
+}
+
+// isEnvFile сообщает, что имя файла относится к файлам окружения (.env,
+// .env.test, .env.local и т.п.). Они не индексируются: содержат секреты
+// (токены, пароли), которые не должны попадать в выдачу поиска.
+func isEnvFile(name string) bool {
+	return strings.HasPrefix(name, ".env")
+}
+
 // readIndexableFile читает файл и возвращает его содержимое, если он пригоден
 // для индексации: расширение не бинарное, размер в пределах лимита, содержимое
 // — валидный UTF-8 без NUL-байтов. ok=false означает, что файл пропускается.
 func readIndexableFile(root, rel string) (data []byte, ok bool) {
-	if binaryExts[strings.ToLower(filepath.Ext(rel))] {
+	name := filepath.Base(rel)
+	if binaryExts[strings.ToLower(filepath.Ext(name))] || isEnvFile(name) {
 		return nil, false
 	}
 	full := filepath.Join(root, filepath.FromSlash(rel))
@@ -215,11 +237,11 @@ func readIndexableFile(root, rel string) (data []byte, ok bool) {
 	return data, true
 }
 
-// storeFileChunks разбивает содержимое на чанки, получает недостающие
-// эмбеддинги (с использованием кэша) и записывает файл в индекс, заменяя
-// прежние чанки (в том числе удаляя их у опустевшего файла). Возвращает
-// число записанных чанков.
-func storeFileChunks(store *Store, rel string, data []byte, model string, emb Embedder) (int, error) {
+// prepareFile разбивает содержимое на чанки, получает недостающие эмбеддинги
+// (с использованием кэша) и формирует план записи файла в индекс. Векторы
+// кэшируются по мере получения: частичное заполнение кэша при последующем
+// сбое безвредно и ускоряет повторный запуск.
+func prepareFile(store *Store, rel string, data []byte, model string, emb Embedder) (FilePlan, error) {
 	chunks := chunkContent(string(data))
 
 	hashes := make([]string, len(chunks))
@@ -228,7 +250,7 @@ func storeFileChunks(store *Store, rel string, data []byte, model string, emb Em
 	}
 	cached, err := store.GetEmbeddings(model, hashes)
 	if err != nil {
-		return 0, err
+		return FilePlan{}, err
 	}
 
 	var missingTexts, missingHashes []string
@@ -241,34 +263,30 @@ func storeFileChunks(store *Store, rel string, data []byte, model string, emb Em
 	if len(missingTexts) > 0 {
 		vecs, err := emb.EmbedBatch(missingTexts)
 		if err != nil {
-			return 0, err
+			return FilePlan{}, err
 		}
 		// Контракт Embedder не гарантирует корректность ответа, поэтому
 		// результат проверяется: иначе возможны паника и запись пустых векторов.
 		if len(vecs) != len(missingTexts) {
-			return 0, fmt.Errorf(i18n.T("embedder returned %d vectors for %d inputs"), len(vecs), len(missingTexts))
+			return FilePlan{}, fmt.Errorf(i18n.T("embedder returned %d vectors for %d inputs"), len(vecs), len(missingTexts))
 		}
 		dim := 0
 		fresh := make(map[string][]float32, len(vecs))
 		for i, v := range vecs {
 			if len(v) == 0 {
-				return 0, fmt.Errorf(i18n.T("embedder returned an empty vector for %s"), missingHashes[i])
+				return FilePlan{}, fmt.Errorf(i18n.T("embedder returned an empty vector for %s"), missingHashes[i])
 			}
 			if dim == 0 {
 				dim = len(v)
 			} else if len(v) != dim {
-				return 0, errors.New(i18n.T("embedder returned vectors of different dimensions"))
+				return FilePlan{}, errors.New(i18n.T("embedder returned vectors of different dimensions"))
 			}
 			fresh[missingHashes[i]] = v
 		}
 		if err := store.PutEmbeddings(model, dim, fresh); err != nil {
-			return 0, err
+			return FilePlan{}, err
 		}
 	}
 
-	rec := FileRecord{Path: rel, SHA256: hashBytes(data)}
-	if err := store.ReplaceFile(rec, chunks); err != nil {
-		return 0, err
-	}
-	return len(chunks), nil
+	return FilePlan{Record: FileRecord{Path: rel, SHA256: hashBytes(data)}, Chunks: chunks}, nil
 }

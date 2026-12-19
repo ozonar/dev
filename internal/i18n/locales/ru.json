@@ -555,6 +555,7 @@
   "unparsable embeddings response: %w": "Не удалось разобрать ответ эмбеддингов: %w",
   "embeddings API error: %s": "Ошибка API эмбеддингов: %s",
   "embeddings API returned status %d": "API эмбеддингов вернул статус %d",
+  "embeddings API returned status %d: %s": "API эмбеддингов вернул статус %d: %s",
   "embeddings count mismatch: got %d, want %d": "Несовпадение количества эмбеддингов: получено %d, ожидалось %d",
   "embeddings index out of range: %d": "Индекс эмбеддинга вне диапазона: %d",
 

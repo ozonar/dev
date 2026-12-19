@@ -94,6 +94,9 @@ func (c *Client) EmbedBatch(texts []string) ([][]float32, error) {
 	// неверном endpoint) сервер может вернуть HTML, и разбор JSON лишь
 	// запутал бы причину.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if detail := errorBodyMessage(raw); detail != "" {
+			return nil, fmt.Errorf(i18n.T("embeddings API returned status %d: %s"), resp.StatusCode, detail)
+		}
 		return nil, fmt.Errorf(i18n.T("embeddings API returned status %d"), resp.StatusCode)
 	}
 
@@ -116,4 +119,57 @@ func (c *Client) EmbedBatch(texts []string) ([][]float32, error) {
 		vecs[d.Index] = d.Embedding
 	}
 	return vecs, nil
+}
+
+// maxErrorBodyChars — предел длины тела ответа в сообщении об ошибке, чтобы
+// крупный HTML или JSON не заслонял причину сбоя.
+const maxErrorBodyChars = 500
+
+// errorBodyMessage извлекает из тела ответа с ошибочным статусом понятное
+// описание причины: поле error OpenAI-совместимого ответа (строка или объект
+// с message), иначе — обрезанное тело как есть.
+func errorBodyMessage(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var parsed struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(trimmed, &parsed); err == nil {
+		if msg := errorFieldMessage(parsed.Error); msg != "" {
+			return msg
+		}
+	}
+	return truncateRunes(string(trimmed), maxErrorBodyChars)
+}
+
+// errorFieldMessage возвращает текст поля error: строку как есть либо поле
+// message объекта. Пустое или null-значение даёт пустую строку.
+func errorFieldMessage(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(trimmed, &obj); err == nil {
+		return strings.TrimSpace(obj.Message)
+	}
+	return ""
+}
+
+// truncateRunes обрезает строку до n символов; при усечении к результату
+// добавляется многоточие.
+func truncateRunes(s string, n int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= n {
+		return string(r)
+	}
+	return string(r[:n]) + "..."
 }

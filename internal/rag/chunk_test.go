@@ -60,3 +60,58 @@ func TestChunkContentSplitsAtBlankLine(t *testing.T) {
 		t.Errorf("first chunk ends at non-blank line %d: %q", first.EndLine, lines[first.EndLine-1])
 	}
 }
+
+func TestChunkContentSplitsLongLine(t *testing.T) {
+	// Строка длиннее лимита должна быть разрезана на несколько чанков,
+	// иначе эмбеддинг превысит лимит токенов модели.
+	line := strings.Repeat("x", chunkMaxChars*2+10)
+	chunks := chunkContent(line + "\n")
+	if len(chunks) < 3 {
+		t.Fatalf("chunkContent(long line) = %d chunks, want >= 3", len(chunks))
+	}
+	var joined strings.Builder
+	for _, ch := range chunks {
+		if n := len([]rune(ch.Content)); n > chunkMaxChars {
+			t.Errorf("chunk %d has %d chars, want <= %d", ch.Ordinal, n, chunkMaxChars)
+		}
+		if ch.StartLine != 1 || ch.EndLine != 1 {
+			t.Errorf("chunk %d lines = %d-%d, want 1-1", ch.Ordinal, ch.StartLine, ch.EndLine)
+		}
+		joined.WriteString(ch.Content)
+	}
+	if joined.String() != line {
+		t.Error("split chunks do not reconstruct the original line")
+	}
+}
+
+func TestChunkContentLimitsCharsPerChunk(t *testing.T) {
+	// Много коротких строк суммарно длиннее лимита: чанк не должен превышать
+	// лимит символов, даже если укладывается в лимит строк.
+	var b strings.Builder
+	for i := 0; i < chunkMaxLines; i++ {
+		b.WriteString(strings.Repeat("a", 100))
+		b.WriteString("\n")
+	}
+	chunks := chunkContent(b.String())
+	if len(chunks) < 2 {
+		t.Fatalf("chunkContent() = %d chunks, want >= 2", len(chunks))
+	}
+	for _, ch := range chunks {
+		if n := len([]rune(ch.Content)); n > chunkMaxChars {
+			t.Errorf("chunk %d has %d chars, want <= %d", ch.Ordinal, n, chunkMaxChars)
+		}
+	}
+}
+
+func TestChunkContentCountsLimitInRunes(t *testing.T) {
+	// Лимит считается в рунах, а не байтах: строка из CJK-символов, которая
+	// в байтах превышает лимит, в рунах укладывается и дробиться не должна.
+	line := strings.Repeat("漢", chunkMaxChars/2)
+	chunks := chunkContent(line + "\n")
+	if len(chunks) != 1 {
+		t.Fatalf("chunkContent() = %d chunks, want 1", len(chunks))
+	}
+	if got := len([]rune(chunks[0].Content)); got != chunkMaxChars/2 {
+		t.Errorf("chunk has %d runes, want %d", got, chunkMaxChars/2)
+	}
+}

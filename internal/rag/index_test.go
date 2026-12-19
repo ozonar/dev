@@ -2,6 +2,7 @@ package rag
 
 import (
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -212,5 +213,191 @@ func TestUpdateRemovesFileThatBecameBinary(t *testing.T) {
 	}
 	if _, ok := files["a.go"]; ok {
 		t.Error("a.go must be removed from the index after becoming binary")
+	}
+}
+
+// failEmbedder успешно обрабатывает первые ok вызовов, затем возвращает ошибку.
+// Служит для проверки атомарности: сбой не должен менять индекс.
+type failEmbedder struct {
+	ok    int
+	calls int
+}
+
+func (f *failEmbedder) EmbedBatch(texts []string) ([][]float32, error) {
+	f.calls++
+	if f.calls > f.ok {
+		return nil, errors.New("embedding backend failure")
+	}
+	vecs := make([][]float32, len(texts))
+	for i := range vecs {
+		vecs[i] = []float32{1, 0, 0}
+	}
+	return vecs, nil
+}
+
+func TestIndexKeepsPreviousIndexOnEmbedderFailure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc A() {}\n")
+	writeFile(t, filepath.Join(root, "b.go"), "package b\n\nfunc B() {}\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("first Index() error: %v", err)
+	}
+
+	// Меняем оба файла и добавляем третий; эмбеддер падает на втором вызове.
+	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc A2() {}\n")
+	writeFile(t, filepath.Join(root, "b.go"), "package b\n\nfunc B2() {}\n")
+	writeFile(t, filepath.Join(root, "c.go"), "package c\n\nfunc C() {}\n")
+
+	if _, err := Index(root, "m", &failEmbedder{ok: 1}); err == nil {
+		t.Fatal("Index() expected error from failing embedder, got nil")
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("index has %d files after failed rebuild, want previous 2", len(files))
+	}
+	if _, ok := files["c.go"]; ok {
+		t.Error("partial index leaked c.go after failed rebuild")
+	}
+	if rec, ok := files["a.go"]; !ok || rec.SHA256 != hashBytes([]byte("package a\n\nfunc A() {}\n")) {
+		t.Error("a.go was modified despite failed rebuild")
+	}
+}
+
+func TestUpdateKeepsPreviousIndexOnEmbedderFailure(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc A() {}\n")
+	writeFile(t, filepath.Join(root, "b.go"), "package b\n\nfunc B() {}\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	// Меняем a.go и удаляем b.go; эмбеддер падает — ни правка, ни удаление
+	// не должны примениться.
+	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc A2() {}\n")
+	if err := os.Remove(filepath.Join(root, "b.go")); err != nil {
+		t.Fatalf("remove b.go: %v", err)
+	}
+
+	if _, err := Update(root, "m", &failEmbedder{ok: 0}); err == nil {
+		t.Fatal("Update() expected error from failing embedder, got nil")
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("index has %d files after failed update, want previous 2", len(files))
+	}
+	if _, ok := files["b.go"]; !ok {
+		t.Error("b.go must remain in the index after failed update")
+	}
+}
+
+func TestIndexSkipsCacheFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.go"), "package a\n\nfunc A() {}\n")
+	writeFile(t, filepath.Join(root, ".phpunit.result.cache"), "{\"x\":1}\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	if _, ok := files[".phpunit.result.cache"]; ok {
+		t.Error("cache file must not be indexed")
+	}
+}
+
+func TestIndexSkipsHiddenDirs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	writeFile(t, filepath.Join(root, ".idea", "module.xml"), "<module/>\n")
+	writeFile(t, filepath.Join(root, ".vscode", "settings.json"), "{}\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	for _, hidden := range []string{".idea/module.xml", ".vscode/settings.json"} {
+		if _, ok := files[hidden]; ok {
+			t.Errorf("%s must not be indexed (hidden directory)", hidden)
+		}
+	}
+	if _, ok := files["main.go"]; !ok {
+		t.Error("main.go must be indexed")
+	}
+}
+
+func TestIndexSkipsEnvFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	writeFile(t, filepath.Join(root, ".env"), "SECRET=abc\n")
+	writeFile(t, filepath.Join(root, ".env.test"), "TOKEN=xyz\n")
+	writeFile(t, filepath.Join(root, ".env.local"), "PASS=qwerty\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	for _, env := range []string{".env", ".env.test", ".env.local"} {
+		if _, ok := files[env]; ok {
+			t.Errorf("%s must not be indexed (env file)", env)
+		}
+	}
+	if _, ok := files["main.go"]; !ok {
+		t.Error("main.go must be indexed")
 	}
 }

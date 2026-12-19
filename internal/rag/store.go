@@ -174,12 +174,6 @@ func (s *Store) SetMeta(key, value string) error {
 	return err
 }
 
-// Reset очищает индекс (файлы и чанки), не трогая кэш эмбеддингов.
-func (s *Store) Reset() error {
-	_, err := s.index.Exec("DELETE FROM rag_files")
-	return err
-}
-
 // Files возвращает карту "путь → запись" для всех проиндексированных файлов.
 func (s *Store) Files() (map[string]FileRecord, error) {
 	rows, err := s.index.Query("SELECT path, sha256 FROM rag_files")
@@ -199,29 +193,80 @@ func (s *Store) Files() (map[string]FileRecord, error) {
 	return result, rows.Err()
 }
 
-// ReplaceFile записывает файл и его чанки, заменяя прежние чанки файла.
-func (s *Store) ReplaceFile(rec FileRecord, chunks []Chunk) error {
+// FilePlan — файл с чанками, подготовленный к записи в индекс.
+type FilePlan struct {
+	Record FileRecord
+	Chunks []Chunk
+}
+
+// ReplaceAll атомарно заменяет содержимое индекса набором файлов и служебными
+// параметрами. При любой ошибке изменения не применяются: прежний индекс
+// остаётся нетронутым. Кэш эмбеддингов не затрагивается.
+func (s *Store) ReplaceAll(files []FilePlan, meta map[string]string) error {
 	tx, err := s.index.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.Exec("DELETE FROM rag_files"); err != nil {
+		return err
+	}
+	for _, fp := range files {
+		if err := insertFile(tx, fp); err != nil {
+			return err
+		}
+	}
+	if err := setMetaTx(tx, meta); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ApplyChanges атомарно применяет инкрементальные изменения: записывает
+// upserts, удаляет removes и обновляет служебные параметры. При любой ошибке
+// изменения не применяются.
+func (s *Store) ApplyChanges(upserts []FilePlan, removes []string, meta map[string]string) error {
+	tx, err := s.index.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, fp := range upserts {
+		if err := insertFile(tx, fp); err != nil {
+			return err
+		}
+	}
+	for _, path := range removes {
+		if _, err := tx.Exec("DELETE FROM rag_files WHERE path = ?", path); err != nil {
+			return err
+		}
+	}
+	if err := setMetaTx(tx, meta); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertFile записывает файл и его чанки в рамках транзакции, заменяя прежние
+// чанки файла.
+func insertFile(tx *sql.Tx, fp FilePlan) error {
 	if _, err := tx.Exec(
 		`INSERT INTO rag_files(path, sha256) VALUES(?,?)
 		 ON CONFLICT(path) DO UPDATE SET sha256=excluded.sha256`,
-		rec.Path, rec.SHA256); err != nil {
+		fp.Record.Path, fp.Record.SHA256); err != nil {
 		return err
 	}
 
 	var fileID int64
-	if err := tx.QueryRow("SELECT id FROM rag_files WHERE path = ?", rec.Path).Scan(&fileID); err != nil {
+	if err := tx.QueryRow("SELECT id FROM rag_files WHERE path = ?", fp.Record.Path).Scan(&fileID); err != nil {
 		return err
 	}
 	if _, err := tx.Exec("DELETE FROM rag_chunks WHERE file_id = ?", fileID); err != nil {
 		return err
 	}
-	for _, ch := range chunks {
+	for _, ch := range fp.Chunks {
 		if _, err := tx.Exec(
 			`INSERT INTO rag_chunks(file_id, ordinal, start_line, end_line, content, content_hash)
 			 VALUES(?,?,?,?,?,?)`,
@@ -229,13 +274,19 @@ func (s *Store) ReplaceFile(rec FileRecord, chunks []Chunk) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
-// DeleteFile удаляет файл и связанные с ним чанки (каскадом).
-func (s *Store) DeleteFile(path string) error {
-	_, err := s.index.Exec("DELETE FROM rag_files WHERE path = ?", path)
-	return err
+// setMetaTx записывает служебные параметры в рамках транзакции.
+func setMetaTx(tx *sql.Tx, meta map[string]string) error {
+	for key, value := range meta {
+		if _, err := tx.Exec(
+			"INSERT INTO rag_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+			key, value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ChunkRecord — чанк вместе с путём файла: единица результата поиска.

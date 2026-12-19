@@ -116,6 +116,36 @@ func TestEmbedBatchReportsHTTPStatus(t *testing.T) {
 	}
 }
 
+func TestEmbedBatchReportsErrorDetail(t *testing.T) {
+	_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"model not found"}}`))
+	})
+
+	_, err := c.EmbedBatch([]string{"a"})
+	if err == nil {
+		t.Fatal("EmbedBatch() expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "400") || !strings.Contains(err.Error(), "model not found") {
+		t.Errorf("error %q must mention both status and API reason", err.Error())
+	}
+}
+
+func TestEmbedBatchReportsRawBodyWhenNotJSON(t *testing.T) {
+	_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("upstream unavailable"))
+	})
+
+	_, err := c.EmbedBatch([]string{"a"})
+	if err == nil {
+		t.Fatal("EmbedBatch() expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "upstream unavailable") {
+		t.Errorf("error %q must include the raw response body", err.Error())
+	}
+}
+
 func TestEmbedBatchIgnoresNullError(t *testing.T) {
 	_, c := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
