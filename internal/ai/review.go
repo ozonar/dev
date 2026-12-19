@@ -110,7 +110,7 @@ const minReviewRunes = 10
 
 // queryReviewText отправляет текстовый запрос к LLM через общий клиент
 // и возвращает ответ текстом. В отличие от queryLLM (который ждёт
-// JSON-массив команд), здесь принимается произвольный текстовый ответ.
+// JSON-объект с командами), здесь принимается произвольный текстовый ответ.
 // Авторетрай на временные ошибки выполняет клиент.
 func queryReviewText(cfg *Config, history []HistoryEntry) (string, error) {
 	history = prepareHistoryForSend(history)

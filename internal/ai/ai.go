@@ -33,6 +33,13 @@ type CommandAction struct {
 	Type        CommandType `json:"type,omitempty"`
 }
 
+// LLMResponse — ответ модели: команды и необязательное вводное пояснение к ним.
+// Пояснение заполняется моделью, только когда помогает понять план действий.
+type LLMResponse struct {
+	Message  string          `json:"message,omitempty"`
+	Commands []CommandAction `json:"commands"`
+}
+
 // HistoryEntry представляет запись истории диалога
 type HistoryEntry struct {
 	Role    string `json:"role"`
@@ -80,11 +87,14 @@ func buildSystemPrompt(contextInfo string) string {
 Дай список команд для выполнения в терминале Linux.
 
 Формат ответа:
-[
-  {"command": "команда", "description": "что делает", "type": "analysis"},
-  {"command": "команда", "description": "что делает", "type": "sequence"},
-  {"command": "команда", "description": "что делает", "type": "fix"}
-]
+{
+  "message": "необязательное краткое пояснение по ответу, если необходимо",
+  "commands": [
+    {"command": "команда", "description": "что делает", "type": "analysis"},
+    {"command": "команда", "description": "что делает", "type": "sequence"},
+    {"command": "команда", "description": "что делает", "type": "fix"}
+  ]
+}
 
 Поле "type" определяет тип команды:
 - "analysis" — команда для сбора информации, необходимой для выполнения задачи. Используй, когда не знаешь, как выполнить задачу сразу, или когда пользователь сообщил о проблеме/ошибке и ты не знаешь её причину. Собери диагностику, если это необходимо. После таких команд будет сделан повторный запрос к LLM для поиска решения.
@@ -118,9 +128,9 @@ func buildSystemPrompt(contextInfo string) string {
 "./binary" тоже подойдет, если нужно выполнить команду из рабочей директории
 
 Правила:
-1. Отвечай ТОЛЬКО JSON-массивом, без пояснений
+1. Отвечай ТОЛЬКО JSON-объектом, без пояснений
 2. Команды должны быть безопасными и последовательными
-3. Если запрос неясен, верни [{"command": "REFINE", "description": "пояснение почему нужны уточнения"}]
+3. Если запрос неясен, верни {"commands": [{"command": "REFINE", "description": "пояснение почему нужны уточнения"}]}
 4. Для команд, которые требуют подтверждения (rm, dd, format и т.д.), добавь флаги подтверждения
 5. Учитывай язык и фреймворк проекта`, contextInfo)
 }
@@ -189,14 +199,14 @@ func interactiveLoop(cfg *Config, history []HistoryEntry) error {
 	for {
 
 		// Получаем ответ от LLM
-		commands, err := queryLLM(cfg, history)
+		resp, err := queryLLM(cfg, history)
 		if err != nil {
 			return fmt.Errorf(i18n.T("LLM query failed: %w"), err)
 		}
 
 		// Проверяем на REFINE
-		if len(commands) == 1 && commands[0].Command == "REFINE" {
-			desc := commands[0].Description
+		if isRefine(resp) {
+			desc := resp.Commands[0].Description
 			if desc == "" {
 				desc = i18n.T("Request needs clarification")
 			}
@@ -208,13 +218,13 @@ func interactiveLoop(cfg *Config, history []HistoryEntry) error {
 			if input == "exit" || input == "q" {
 				return nil
 			}
-			history = append(history, HistoryEntry{Role: "assistant", Content: formatCommandsJSON(commands)})
+			history = append(history, HistoryEntry{Role: "assistant", Content: formatResponseJSON(resp)})
 			history = append(history, HistoryEntry{Role: "user", Content: input})
 			continue
 		}
 
 		// Выводим список команд и начинаем цикл выполнения/уточнения
-		err = commandLoop(cfg, &history, commands, reader, false, false)
+		err = commandLoop(cfg, &history, resp.Commands, resp.Message, reader, false, false)
 		if err != nil {
 			return err
 		}
@@ -255,14 +265,20 @@ func runShellCommand(history *[]HistoryEntry, input string) error {
 }
 
 // commandLoop цикл: показывает команды, ждёт ввод (цифра = выполнить, текст = уточнение).
+// message — необязательное вводное пояснение модели к ответу
 // analysisExecuted — выполнялись ли analysis-команды (тогда в списке появляется пункт SEND_ANALYSIS);
 // pendingAnalysis — есть ли результаты анализа, которые ещё не отправлены в LLM.
-func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction, reader *bufio.Reader, analysisExecuted, pendingAnalysis bool) error {
+func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction, message string, reader *bufio.Reader, analysisExecuted, pendingAnalysis bool) error {
 	for len(commands) > 0 {
 		// Добавляем виртуальную команду SEND_ANALYSIS в конец списка, если analysis выполнялись
 		commands = appendSendAnalysis(commands, analysisExecuted)
 
 		fmt.Println()
+		if message != "" {
+			i18n.White("LLM: %s", message)
+			fmt.Println()
+			message = ""
+		}
 		printCommands(commands, analysisExecuted)
 
 		host, _ := os.Hostname()
@@ -293,17 +309,18 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 					Content: "Анамнез собран. На основе полученных данных проанализируй проблему и предложи команды для её решения. Используй type: \"fix\" для финальных команд и type: \"sequence\" для промежуточных шагов.",
 				})
 
-				newCommands, err := queryLLM(cfg, *history)
+				resp, err := queryLLM(cfg, *history)
 				if err != nil {
 					return fmt.Errorf(i18n.T("LLM query failed: %w"), err)
 				}
 
-				if len(newCommands) == 1 && newCommands[0].Command == "REFINE" {
-					i18n.Yellow("LLM: %s", newCommands[0].Description)
+				if isRefine(resp) {
+					i18n.Yellow("LLM: %s", resp.Commands[0].Description)
 					continue
 				}
 
-				commands = newCommands
+				commands = resp.Commands
+				message = resp.Message
 				// Анализ только что отправлен вручную — новых неотправленных результатов нет.
 				analysisExecuted = true
 				pendingAnalysis = false
@@ -319,17 +336,18 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 					Content: "Предыдущая команда завершилась с ошибкой. Исправь её и предложи новые команды.",
 				})
 
-				newCommands, err := queryLLM(cfg, *history)
+				resp, err := queryLLM(cfg, *history)
 				if err != nil {
 					return fmt.Errorf(i18n.T("LLM query failed: %w"), err)
 				}
 
-				if len(newCommands) == 1 && newCommands[0].Command == "REFINE" {
-					i18n.Yellow("LLM: %s", newCommands[0].Description)
+				if isRefine(resp) {
+					i18n.Yellow("LLM: %s", resp.Commands[0].Description)
 					continue
 				}
 
-				commands = newCommands
+				commands = resp.Commands
+				message = resp.Message
 				continue
 			}
 
@@ -398,17 +416,17 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 
 		fmt.Println()
 		i18n.Cyan("=== Sending refinement to LLM ===")
-		*history = append(*history, HistoryEntry{Role: "assistant", Content: formatCommandsJSON(commands)})
+		*history = append(*history, HistoryEntry{Role: "assistant", Content: formatResponseJSON(LLMResponse{Commands: commands})})
 		*history = append(*history, HistoryEntry{Role: "user", Content: input})
 
-		newCommands, err := queryLLM(cfg, *history)
+		resp, err := queryLLM(cfg, *history)
 		if err != nil {
 			return fmt.Errorf(i18n.T("LLM query failed: %w"), err)
 		}
 
 		// Проверяем на REFINE
-		if len(newCommands) == 1 && newCommands[0].Command == "REFINE" {
-			desc := newCommands[0].Description
+		if isRefine(resp) {
+			desc := resp.Commands[0].Description
 			if desc == "" {
 				desc = i18n.T("Request needs clarification")
 			}
@@ -416,7 +434,8 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 			continue
 		}
 
-		commands = newCommands
+		commands = resp.Commands
+		message = resp.Message
 	}
 
 	// После выполнения всех команд проверяем, остались ли неотправленные
@@ -429,21 +448,20 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 			Content: "Анамнез собран. На основе полученных данных проанализируй проблему и предложи команды для её решения. Используй type: \"fix\" для финальных команд и type: \"sequence\" для промежуточных шагов.",
 		})
 
-		newCommands, err := queryLLM(cfg, *history)
+		resp, err := queryLLM(cfg, *history)
 		if err != nil {
 			return fmt.Errorf(i18n.T("LLM query failed: %w"), err)
 		}
 
-		if len(newCommands) == 1 && newCommands[0].Command == "REFINE" {
-			i18n.Yellow("LLM: %s", newCommands[0].Description)
+		if isRefine(resp) {
+			i18n.Yellow("LLM: %s", resp.Commands[0].Description)
 			return nil
 		}
 
-		commands = newCommands
 		// Рекурсивно запускаем commandLoop для новых команд. Состояние анализа
 		// сохраняется, чтобы пункт SEND_ANALYSIS оставался доступным в списке,
 		// а повторного автозапроса не происходило (pendingAnalysis=false).
-		return commandLoop(cfg, history, commands, reader, true, false)
+		return commandLoop(cfg, history, resp.Commands, resp.Message, reader, true, false)
 	}
 
 	fmt.Println()
@@ -452,10 +470,10 @@ func commandLoop(cfg *Config, history *[]HistoryEntry, commands []CommandAction,
 }
 
 // queryLLM отправляет запрос к OpenAI-совместимому API через общий клиент
-// и разбирает ответ в список команд. Сетевые/API-ошибки ретраит клиент;
-// здесь повторяются только попытки с невалидным JSON: ответ добавляется
-// в историю с просьбой вернуть корректный JSON.
-func queryLLM(cfg *Config, history []HistoryEntry) ([]CommandAction, error) {
+// и разбирает ответ в команды с необязательным пояснением. Сетевые/API-ошибки
+// ретраит клиент; здесь повторяются только попытки с невалидным JSON:
+// ответ добавляется в историю с просьбой вернуть корректный JSON.
+func queryLLM(cfg *Config, history []HistoryEntry) (LLMResponse, error) {
 	client := NewClient(cfg)
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -465,14 +483,14 @@ func queryLLM(cfg *Config, history []HistoryEntry) ([]CommandAction, error) {
 
 		rawContent, err := client.Chat(history, 0.1)
 		if err != nil {
-			return nil, err
+			return LLMResponse{}, err
 		}
 
 		content := extractJSON(rawContent)
 
-		// Парсим команды.
-		var commands []CommandAction
-		if err := json.Unmarshal([]byte(content), &commands); err != nil {
+		// Парсим ответ.
+		var resp LLMResponse
+		if err := json.Unmarshal([]byte(content), &resp); err != nil {
 			i18n.Red("LLM returned invalid JSON (attempt %d/3)", attempt+1)
 			// Добавляем в историю ответ LLM и просьбу исправиться.
 			history = append(history, HistoryEntry{
@@ -481,16 +499,16 @@ func queryLLM(cfg *Config, history []HistoryEntry) ([]CommandAction, error) {
 			})
 			history = append(history, HistoryEntry{
 				Role:    "user",
-				Content: "Этот ответ содержит невалидный JSON. Верни ТОЛЬКО валидный JSON-массив в формате [{\"command\": \"...\", \"description\": \"...\", \"type\": \"...\"}] без каких-либо пояснений.",
+				Content: "Этот ответ содержит невалидный JSON. Верни ТОЛЬКО валидный JSON-объект в формате {\"message\": \"...\", \"commands\": [{\"command\": \"...\", \"description\": \"...\", \"type\": \"...\"}]} без каких-либо пояснений.",
 			})
 			lastErr = err
 			continue
 		}
 
-		return commands, nil
+		return resp, nil
 	}
 
-	return nil, fmt.Errorf(i18n.T("LLM request failed after 3 attempts: %w"), lastErr)
+	return LLMResponse{}, fmt.Errorf(i18n.T("LLM request failed after 3 attempts: %w"), lastErr)
 }
 
 // extractJSON извлекает JSON из markdown-блока если есть
@@ -511,10 +529,15 @@ func extractJSON(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// formatCommandsJSON форматирует команды в JSON для истории
-func formatCommandsJSON(commands []CommandAction) string {
-	data, _ := json.Marshal(commands)
+// formatResponseJSON форматирует ответ модели в JSON для истории диалога.
+func formatResponseJSON(resp LLMResponse) string {
+	data, _ := json.Marshal(resp)
 	return string(data)
+}
+
+// isRefine сообщает, что ответ модели — просьба уточнить запрос.
+func isRefine(resp LLMResponse) bool {
+	return len(resp.Commands) == 1 && resp.Commands[0].Command == "REFINE"
 }
 
 // appendSendAnalysis добавляет виртуальную команду SEND_ANALYSIS в конец списка,

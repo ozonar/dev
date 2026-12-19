@@ -188,3 +188,63 @@ func TestAppendSendAnalysis_NoDuplicate(t *testing.T) {
 		t.Fatalf("expected no duplicate, got %d commands", len(got))
 	}
 }
+
+// TestIsRefine проверяет распознавание просьбы уточнить запрос: это ровно одна
+// команда REFINE, любые другие ответы просьбой не считаются.
+func TestIsRefine(t *testing.T) {
+	tests := []struct {
+		name string
+		resp LLMResponse
+		want bool
+	}{
+		{
+			name: "single refine command",
+			resp: LLMResponse{Commands: []CommandAction{{Command: "REFINE", Description: "need more info"}}},
+			want: true,
+		},
+		{
+			name: "refine among other commands",
+			resp: LLMResponse{Commands: []CommandAction{{Command: "REFINE"}, {Command: "ls"}}},
+			want: false,
+		},
+		{
+			name: "regular command",
+			resp: LLMResponse{Commands: []CommandAction{{Command: "ls"}}},
+			want: false,
+		},
+		{
+			name: "no commands",
+			resp: LLMResponse{},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isRefine(tt.resp); got != tt.want {
+				t.Errorf("isRefine() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestFormatResponseJSON проверяет сериализацию ответа модели для истории:
+// непустое пояснение попадает в JSON, пустое — опускается, команды сохраняются.
+func TestFormatResponseJSON(t *testing.T) {
+	withMessage := formatResponseJSON(LLMResponse{
+		Message:  "plan",
+		Commands: []CommandAction{{Command: "ls", Type: CommandTypeSequence}},
+	})
+	if !strings.Contains(withMessage, `"message":"plan"`) {
+		t.Errorf("expected message in JSON, got %s", withMessage)
+	}
+	if !strings.Contains(withMessage, `"commands":[`) {
+		t.Errorf("expected commands in JSON, got %s", withMessage)
+	}
+
+	withoutMessage := formatResponseJSON(LLMResponse{
+		Commands: []CommandAction{{Command: "ls"}},
+	})
+	if strings.Contains(withoutMessage, "message") {
+		t.Errorf("expected no message field when empty, got %s", withoutMessage)
+	}
+}
