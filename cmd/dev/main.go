@@ -913,7 +913,27 @@ var selfCommandCmd = &cobra.Command{
 	Short: "Open custom commands config for editing",
 	Long: `Open the custom commands config (~/dev-command/custom.yml) for editing.
 Creates the file with a default template if it doesn't exist.
-Uses $EDITOR or nano by default.`,
+Uses $EDITOR or nano by default.
+
+Unknown 'dev <name>' invocations are matched against custom commands defined in
+the global config above or in a project-local .custom file in the directory
+where dev is invoked. Local commands override global ones with the same name.
+
+Custom Command format (YAML):
+
+	 commands:
+	   <name>:
+	     description: <text>
+	     subcommands:
+	       - <shell command>
+	     params:
+	       - name: <ENV_NAME>
+	         description: <text>
+	         default: <value>
+	     path: <directory>
+
+Variables available in subcommands:
+	 $(current_dir), $(language), $(framework).`,
 	Run: func(cmd *cobra.Command, args []string) {
 		if err := custom.Edit(); err != nil {
 			i18n.Red("Error: %v", err)
