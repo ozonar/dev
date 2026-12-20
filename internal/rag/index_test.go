@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -399,5 +400,144 @@ func TestIndexSkipsEnvFiles(t *testing.T) {
 	}
 	if _, ok := files["main.go"]; !ok {
 		t.Error("main.go must be indexed")
+	}
+}
+
+func TestIndexSkipsLockByExtension(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	writeFile(t, filepath.Join(root, "composer.lock"), "{}\n")
+	writeFile(t, filepath.Join(root, "yarn.lock"), "# lockfile\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	for _, lock := range []string{"composer.lock", "yarn.lock"} {
+		if _, ok := files[lock]; ok {
+			t.Errorf("%s must not be indexed (lock file)", lock)
+		}
+	}
+	if _, ok := files["main.go"]; !ok {
+		t.Error("main.go must be indexed")
+	}
+}
+
+func TestIndexFailsOnUnreadableRoot(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	// Недоступный корень не должен приводить к молчаливому обнулению индекса.
+	if _, err := Index(filepath.Join(root, "missing"), "m", &fakeEmbedder{dim: 3}); err == nil {
+		t.Error("Index() on a missing root must return an error")
+	}
+}
+
+func TestIndexSkipsLargeFiles(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	// Файл больше лимита — пропускается; ровно на границе — индексируется.
+	writeFile(t, filepath.Join(root, "big.js"), strings.Repeat("a", maxFileSize+1))
+	writeFile(t, filepath.Join(root, "exact.js"), strings.Repeat("a", maxFileSize))
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	if _, ok := files["big.js"]; ok {
+		t.Error("file larger than maxFileSize must not be indexed")
+	}
+	if _, ok := files["exact.js"]; !ok {
+		t.Error("file of exact maxFileSize must be indexed")
+	}
+}
+
+func TestIndexHonorsRootGitignore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, ".gitignore"), "storage\n/public/data/img\n*.min.js\n")
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	writeFile(t, filepath.Join(root, "storage", "data.txt"), "payload\n")
+	writeFile(t, filepath.Join(root, "public", "data", "img", "photo.txt"), "img\n")
+	writeFile(t, filepath.Join(root, "app.min.js"), "var a=1\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	for _, ignored := range []string{"storage/data.txt", "public/data/img/photo.txt", "app.min.js"} {
+		if _, ok := files[ignored]; ok {
+			t.Errorf("%s must not be indexed (ignored by .gitignore)", ignored)
+		}
+	}
+	if _, ok := files["main.go"]; !ok {
+		t.Error("main.go must be indexed")
+	}
+}
+
+func TestIndexHonorsNestedGitignore(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "main.go"), "package main\n\nfunc main() {}\n")
+	// Вложенный .gitignore действует только внутри своего каталога.
+	writeFile(t, filepath.Join(root, "sub", ".gitignore"), "/output\n")
+	writeFile(t, filepath.Join(root, "sub", "output", "a.txt"), "x\n")
+	writeFile(t, filepath.Join(root, "sub", "keep.go"), "package sub\n")
+	// Одноимённый каталог в корне вложенным правилом не затрагивается.
+	writeFile(t, filepath.Join(root, "output", "b.txt"), "y\n")
+
+	if _, err := Index(root, "m", &fakeEmbedder{dim: 3}); err != nil {
+		t.Fatalf("Index() error: %v", err)
+	}
+
+	store, err := Open(indexPath(mustAbs(t, root)), embeddingsPath())
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	files, err := store.Files()
+	if err != nil {
+		t.Fatalf("Files() error: %v", err)
+	}
+	if _, ok := files["sub/output/a.txt"]; ok {
+		t.Error("sub/output/a.txt must be ignored by sub/.gitignore")
+	}
+	if _, ok := files["output/b.txt"]; !ok {
+		t.Error("output/b.txt must be indexed (nested rule is scoped to sub/)")
+	}
+	if _, ok := files["sub/keep.go"]; !ok {
+		t.Error("sub/keep.go must be indexed")
 	}
 }

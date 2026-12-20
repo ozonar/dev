@@ -22,13 +22,16 @@ type Embedder interface {
 }
 
 // maxFileSize — максимальный размер файла для индексации. Крупные файлы
-// (артефакты, дампы) не являются исходным кодом и пропускаются.
-const maxFileSize = 1024 * 1024
+// (артефакты, дампы, минифицированные библиотеки) не являются исходным кодом
+// и пропускаются. Заодно это гарантирует, что все чанки файла, отправляемые
+// в API эмбеддингов одним батчем, не превысят лимит запроса.
+const maxFileSize = 256 * 1024
 
-// binaryExts — расширения заведомо бинарных файлов: пропускаются без чтения.
-// Это чёрный список, а не белый: код с любым расширением (или без него) всё
-// равно допускается к индексации и проверяется по содержимому.
-var binaryExts = map[string]bool{
+// skipExts — расширения заведомо неиндексируемых файлов: бинарных данных и
+// служебных артефактов (.lock). Они пропускаются без чтения. Это чёрный
+// список, а не белый: код с любым расширением (или без него) всё равно
+// допускается к индексации и проверяется по содержимому.
+var skipExts = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
 	".ico": true, ".bmp": true, ".tiff": true, ".svgz": true,
 	".pdf": true, ".zip": true, ".gz": true, ".tgz": true, ".bz2": true,
@@ -38,7 +41,7 @@ var binaryExts = map[string]bool{
 	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
 	".mp3": true, ".mp4": true, ".mov": true, ".avi": true, ".webm": true,
 	".sqlite": true, ".db": true, ".pyc": true, ".pyo": true,
-	".cache": true,
+	".cache": true, ".lock": true,
 }
 
 // IndexStats описывает результат индексации.
@@ -176,35 +179,59 @@ func indexMeta(model string) map[string]string {
 }
 
 // collectFiles возвращает относительные пути всех файлов проекта, исключая
-// вендорские, служебные и скрытые каталоги (общий обход common).
+// служебные и скрытые каталоги, а также пути, игнорируемые .gitignore (в том
+// числе вложенными файлами .gitignore).
 func collectFiles(root string) ([]string, error) {
 	var files []string
-	err := common.WalkWithExclusions(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
-		}
-		files = append(files, filepath.ToSlash(rel))
-		return nil
-	}, skipDir)
-	if err != nil {
+	if err := walkProject(root, root, &gitignoreStack{}, &files); err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
-// skipDir пропускает служебные каталоги: из общего списка common (вендоры,
-// кэш, артефакты сборки) и скрытые каталоги — их имена начинаются с точки
-// (.git, .idea, .vscode и т.п.).
-func skipDir(path string, info os.FileInfo) bool {
-	if !info.IsDir() {
-		return false
+// walkProject рекурсивно обходит каталог dir, накапливая действующие правила
+// .gitignore в стеке. Недоступность корня — фатальная ошибка: иначе пустой
+// список молча обнулил бы индекс. Недоступные вложенные каталоги пропускаются.
+func walkProject(root, dir string, stack *gitignoreStack, files *[]string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if dir == root {
+			return err
+		}
+		return nil
 	}
-	base := filepath.Base(path)
-	return common.SkipDirs[base] || strings.HasPrefix(base, ".")
+	stack.push(loadGitignoreScope(root, dir))
+	defer stack.pop()
+
+	for _, e := range entries {
+		full := filepath.Join(dir, e.Name())
+		rel, err := filepath.Rel(root, full)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if e.IsDir() {
+			if skipDirName(e.Name()) || stack.match(rel, true) {
+				continue
+			}
+			if err := walkProject(root, full, stack, files); err != nil {
+				return err
+			}
+			continue
+		}
+		if stack.match(rel, false) {
+			continue
+		}
+		*files = append(*files, rel)
+	}
+	return nil
+}
+
+// skipDirName сообщает, что каталог служебный: из общего списка common
+// (вендоры, кэш, артефакты сборки) или скрытый — его имя начинается с точки
+// (.git, .idea, .vscode и т.п.).
+func skipDirName(name string) bool {
+	return common.SkipDirs[name] || strings.HasPrefix(name, ".")
 }
 
 // isEnvFile сообщает, что имя файла относится к файлам окружения (.env,
@@ -219,7 +246,7 @@ func isEnvFile(name string) bool {
 // — валидный UTF-8 без NUL-байтов. ok=false означает, что файл пропускается.
 func readIndexableFile(root, rel string) (data []byte, ok bool) {
 	name := filepath.Base(rel)
-	if binaryExts[strings.ToLower(filepath.Ext(name))] || isEnvFile(name) {
+	if skipExts[strings.ToLower(filepath.Ext(name))] || isEnvFile(name) {
 		return nil, false
 	}
 	full := filepath.Join(root, filepath.FromSlash(rel))

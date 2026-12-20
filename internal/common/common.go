@@ -41,6 +41,11 @@ var SkipDirs = map[string]bool{
 	".eggs":            true, // Python eggs
 	" eggs":            true, // Python eggs (с пробелом)
 	"Library/Caches":   true, // macOS
+	".pytest_cache":    true, // Python
+	".mypy_cache":      true, // Python
+	".ruff_cache":      true, // Python
+	".terraform":       true, // Terraform
+	".phpunit.cache":   true, // PHPUnit 10+
 }
 
 // WalkWithExclusions работает как filepath.Walk, но пропускает директории из SkipDirs.
