@@ -58,10 +58,13 @@ func TestPrepareHistory_KeepsSystemAndLast(t *testing.T) {
 	system := "system prompt"
 	history := []HistoryEntry{{Role: "system", Content: system}}
 
-	// 6 сообщений по ~30КБ символов — суммарно больше MaxRequestChars.
+	// 6 сообщений по 100 строк ~2КБ символов каждое — суммарно заметно
+	// больше MaxRequestChars, поэтому путь обрезки срабатывает независимо
+	// от значения MaxMessageLines.
+	const testMsgLines = 100
 	longLine := strings.Repeat("x", 2000)
 	for i := 0; i < 6; i++ {
-		msg := make([]string, MaxMessageLines)
+		msg := make([]string, testMsgLines)
 		for j := range msg {
 			msg[j] = "msg-" + strconv.Itoa(i) + "-" + longLine
 		}
