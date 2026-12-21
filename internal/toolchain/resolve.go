@@ -20,7 +20,7 @@ func ResolveRuntime(language, version string) (string, error) {
 		}
 		return "", fmt.Errorf("npm not found in PATH (node runtimes are not downloaded automatically)")
 	case "python":
-		if path, ok := systemPresence("python"); ok {
+		if path, ok := systemPresence("python3", "python"); ok {
 			return path, nil
 		}
 		return "", fmt.Errorf("python not found in PATH (python runtimes are not downloaded automatically)")
@@ -51,11 +51,16 @@ func runVersionCmd(versionCmd string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// systemPresence возвращает системный инструмент, если он есть в PATH,
-// без проверки версии.
-func systemPresence(bin string) (string, bool) {
-	path := lookupSystem(bin)
-	return path, path != ""
+// systemPresence возвращает первый доступный в PATH инструмент из имён names
+// без проверки версии. Пустой путь и false означают, что ни одного из
+// переданных инструментов в системе нет.
+func systemPresence(names ...string) (string, bool) {
+	for _, name := range names {
+		if path := lookupSystem(name); path != "" {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 // lookupSystem ищет исполняемый файл в PATH. Пустая строка означает,

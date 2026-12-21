@@ -88,6 +88,47 @@ func TestSystemProgramPythonAbsent(t *testing.T) {
 	}
 }
 
+// TestSystemPresencePython3Only проверяет, что при наличии только python3
+// (современные Linux/macOS, где имя python отсутствует) presence-проверка
+// находит интерпретатор.
+func TestSystemPresencePython3Only(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "python3"), []byte("#!/bin/sh\necho \"3.11\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := os.Getenv("PATH")
+	os.Setenv("PATH", dir)
+	t.Cleanup(func() { os.Setenv("PATH", oldPath) })
+
+	path, ok := systemPresence("python3", "python")
+	if !ok {
+		t.Fatal("systemPresence(python3, python) не нашла python3 при наличии в PATH")
+	}
+	if filepath.Base(path) != "python3" {
+		t.Errorf("path = %q, ожидался путь к python3", path)
+	}
+}
+
+// TestSystemPresencePythonFallback проверяет, что при отсутствии python3
+// presence-проверка использует имя python (Windows, legacy-системы).
+func TestSystemPresencePythonFallback(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "python"), []byte("#!/bin/sh\necho \"3.10\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := os.Getenv("PATH")
+	os.Setenv("PATH", dir)
+	t.Cleanup(func() { os.Setenv("PATH", oldPath) })
+
+	path, ok := systemPresence("python3", "python")
+	if !ok {
+		t.Fatal("systemPresence(python3, python) не нашла python при отсутствии python3")
+	}
+	if filepath.Base(path) != "python" {
+		t.Errorf("path = %q, ожидался путь к python", path)
+	}
+}
+
 // TestSystemPresence проверяет systemPresence: путь и признак наличия.
 func TestSystemPresence(t *testing.T) {
 	addFakeBinary(t, "php", "8.6")

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dev/internal/i18n"
+	"dev/internal/toolchain"
 )
 
 // RunMigrations запускает миграции в зависимости от фреймворка
@@ -81,7 +82,11 @@ func runRailsMigrations() error {
 // runDjangoMigrations запускает миграции Django
 func runDjangoMigrations() error {
 	i18n.Cyan("Running Django migrations...")
-	cmd := exec.Command("python", "manage.py", "migrate")
+	pythonPath, err := toolchain.ResolveRuntime("python", "")
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(pythonPath, "manage.py", "migrate")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -192,7 +197,11 @@ func createRailsMigration(name string) error {
 // createDjangoMigration создает новую миграцию Django
 func createDjangoMigration(name string) error {
 	i18n.Cyan("Creating Django migration: %s", name)
-	cmd := exec.Command("python", "manage.py", "makemigrations", name)
+	pythonPath, err := toolchain.ResolveRuntime("python", "")
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(pythonPath, "manage.py", "makemigrations", name)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
