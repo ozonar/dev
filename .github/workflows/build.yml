@@ -12,6 +12,9 @@ jobs:
   # Определяет набор платформ для сборки. На PR достаточно linux-amd64:
   # это подтверждает, что проект компилируется. Полная матрица нужна
   # на push в main и на release, где собираются артефакты для платформ.
+  # Бинарники macOS собираются кросс-компиляцией на ubuntu (CGO_ENABLED=0),
+  # поэтому раннеры macos-latest не используются: они дорогие и часто
+  # недоступны из-за ограничений ёмкости hosted-раннеров.
   targets:
     name: Resolve targets
     runs-on: ubuntu-latest
@@ -25,7 +28,7 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             echo 'include=[{"os":"ubuntu-latest","goos":"linux","goarch":"amd64","artifact_name":"dev-linux-amd64","output_name":"dev"}]' >> "$GITHUB_OUTPUT"
           else
-            echo 'include=[{"os":"ubuntu-latest","goos":"linux","goarch":"amd64","artifact_name":"dev-linux-amd64","output_name":"dev"},{"os":"windows-latest","goos":"windows","goarch":"amd64","artifact_name":"dev-windows-amd64.exe","output_name":"dev.exe"},{"os":"macos-latest","goos":"darwin","goarch":"amd64","artifact_name":"dev-darwin-amd64","output_name":"dev"},{"os":"macos-latest","goos":"darwin","goarch":"arm64","artifact_name":"dev-darwin-arm64","output_name":"dev"},{"os":"ubuntu-latest","goos":"android","goarch":"arm64","artifact_name":"dev-android-arm64","output_name":"dev"}]' >> "$GITHUB_OUTPUT"
+            echo 'include=[{"os":"ubuntu-latest","goos":"linux","goarch":"amd64","artifact_name":"dev-linux-amd64","output_name":"dev"},{"os":"windows-latest","goos":"windows","goarch":"amd64","artifact_name":"dev-windows-amd64.exe","output_name":"dev.exe"},{"os":"ubuntu-latest","goos":"darwin","goarch":"amd64","artifact_name":"dev-darwin-amd64","output_name":"dev"},{"os":"ubuntu-latest","goos":"darwin","goarch":"arm64","artifact_name":"dev-darwin-arm64","output_name":"dev"},{"os":"ubuntu-latest","goos":"android","goarch":"arm64","artifact_name":"dev-android-arm64","output_name":"dev"}]' >> "$GITHUB_OUTPUT"
           fi
 
   build:
