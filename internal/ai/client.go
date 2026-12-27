@@ -175,6 +175,15 @@ func hasAPIError(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
+// Имена заголовков идентификации в запросах к OpenRouter API.
+const (
+	headerOpenRouterTitle = "X-OpenRouter-Title"
+	headerClientUserID    = "X-Client-User-Id"
+)
+
+// clientIdentity — значение заголовков идентификации клиента.
+const clientIdentity = "dev"
+
 // send выполняет один HTTP-запрос к API через curl и возвращает тело ответа.
 func (c *Client) send(body []byte) ([]byte, error) {
 	curlCmd := exec.Command("curl", "-s",
@@ -185,6 +194,8 @@ func (c *Client) send(body []byte) ([]byte, error) {
 		c.Endpoint,
 		"-H", "Content-Type: application/json",
 		"-H", "Authorization: Bearer "+c.Token,
+		"-H", headerOpenRouterTitle+": "+clientIdentity,
+		"-H", headerClientUserID+": "+clientIdentity,
 		"--data-binary", "@-",
 	)
 	curlCmd.Stdin = bytes.NewReader(body)
