@@ -40,16 +40,120 @@ type LLMResponse struct {
 	Commands []CommandAction `json:"commands"`
 }
 
-// HistoryEntry представляет запись истории диалога
+// HistoryEntry представляет запись истории диалога. Поля ToolCalls,
+// ToolCallID и Name используются только в диалоге с инструментами
+// (dev search): ToolCalls — для сообщения assistant, где модель запросила
+// вызовы; ToolCallID и Name — для сообщения role=tool с результатом вызова.
 type HistoryEntry struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Name       string     `json:"name,omitempty"`
 }
 
-// chatMessage — сообщение в запросе к OpenAI-совместимому API.
+// ToolCall — вызов инструмента, запрошенный моделью: идентификатор для
+// сопоставления с результатом, имя инструмента и JSON-строка аргументов.
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolSpec описывает инструмент, доступный модели: имя, назначение и
+// JSON-схема параметров.
+type ToolSpec struct {
+	Name        string
+	Description string
+	Parameters  json.RawMessage
+}
+
+// ChatResult — ответ модели: текстовое содержимое и, при вызове инструментов,
+// запрошенные вызовы. Если модель запросила вызовы инструментов, Content
+// обычно пуст или содержит краткое пояснение.
+type ChatResult struct {
+	Content   string
+	ToolCalls []ToolCall
+}
+
+// chatMessage — сообщение в формате OpenAI-совместимого API. Для обычного
+// текстового диалога заполнены только Role и Content; при работе с
+// инструментами добавляются ToolCalls (role=assistant) и ToolCallID/Name
+// (role=tool).
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string         `json:"role"`
+	Content    string         `json:"content"`
+	ToolCalls  []chatToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string         `json:"tool_call_id,omitempty"`
+	Name       string         `json:"name,omitempty"`
+}
+
+// chatFunctionCall — вызов функции в ответе API.
+type chatFunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// chatToolCall — вызов инструмента в ответе API.
+type chatToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function chatFunctionCall `json:"function"`
+}
+
+// chatToolFunction — описание функции инструмента в запросе API.
+type chatToolFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+// chatTool — описание доступного инструмента в запросе API.
+type chatTool struct {
+	Type     string           `json:"type"`
+	Function chatToolFunction `json:"function"`
+}
+
+// toChatMessage преобразует запись истории диалога в сообщение API.
+func toChatMessage(e HistoryEntry) chatMessage {
+	msg := chatMessage{
+		Role:       e.Role,
+		Content:    e.Content,
+		ToolCallID: e.ToolCallID,
+		Name:       e.Name,
+	}
+	for _, tc := range e.ToolCalls {
+		msg.ToolCalls = append(msg.ToolCalls, chatToolCall{
+			ID:       tc.ID,
+			Type:     "function",
+			Function: chatFunctionCall{Name: tc.Name, Arguments: tc.Arguments},
+		})
+	}
+	return msg
+}
+
+// toChatMessages преобразует историю диалога в сообщения API.
+func toChatMessages(history []HistoryEntry) []chatMessage {
+	messages := make([]chatMessage, len(history))
+	for i, entry := range history {
+		messages[i] = toChatMessage(entry)
+	}
+	return messages
+}
+
+// toChatTools преобразует описания инструментов в формат запроса API.
+func toChatTools(specs []ToolSpec) []chatTool {
+	if len(specs) == 0 {
+		return nil
+	}
+	out := make([]chatTool, len(specs))
+	for i, s := range specs {
+		out[i] = chatTool{
+			Type:     "function",
+			Function: chatToolFunction(s),
+		}
+	}
+	return out
 }
 
 // RunAI запускает диалог с AI для генерации и выполнения команд.
@@ -486,7 +590,7 @@ func queryLLM(cfg *Config, history []HistoryEntry) (LLMResponse, error) {
 			return LLMResponse{}, err
 		}
 
-		content := extractJSON(rawContent)
+		content := ExtractJSON(rawContent)
 
 		// Парсим ответ.
 		var resp LLMResponse
@@ -511,8 +615,10 @@ func queryLLM(cfg *Config, history []HistoryEntry) (LLMResponse, error) {
 	return LLMResponse{}, fmt.Errorf(i18n.T("LLM request failed after 3 attempts: %w"), lastErr)
 }
 
-// extractJSON извлекает JSON из markdown-блока если есть
-func extractJSON(s string) string {
+// ExtractJSON извлекает JSON из ответа модели: обрезает обрамляющий
+// markdown-блок ```json ... ```, если он есть. Экспортирован, чтобы поиск
+// (dev search) разбирал финальный ответ тем же кодом, без дублирования.
+func ExtractJSON(s string) string {
 	s = strings.TrimSpace(s)
 
 	// Убираем ```json ... ```
