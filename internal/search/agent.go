@@ -8,10 +8,11 @@ import (
 	"dev/internal/i18n"
 )
 
-// maxIterations — предел шагов агентного цикла. Защищает от зацикливания
-// модели на вызовах инструментов: каждый шаг либо запрашивает инструменты,
-// либо завершает работу финальным ответом.
-const maxIterations = 12
+// maxToolCalls — предел суммарного числа вызовов инструментов за один поиск.
+// Защищает от зацикливания модели на исследовании: каждая итерация расходует
+// хотя бы один вызов, поэтому цикл всегда конечен, а превышение лимита —
+// ошибка поиска.
+const maxToolCalls = 80
 
 // Model — часть AI-клиента, нужная агенту. Интерфейс позволяет тестировать
 // цикл с предсказуемой моделью без обращений к сети; его реализует *ai.Client.
@@ -54,13 +55,14 @@ When you are confident, stop calling tools and reply with ONLY a JSON object in 
 Rules:
 - Only include places that really exist in the codebase; use paths you saw in tool results.
 - Prefer a few precise findings over many vague ones.
+- Work efficiently: use grep to locate relevant lines first, then read only the ranges you need. Avoid reading whole files when a range is enough.
 - start_line and end_line must be the exact lines of the relevant code (the snippet is read from the file by these numbers).
 - Do not invent files, symbols or line numbers.
 - The final message must contain only the JSON object, without explanations or markdown.`
 
 // Run выполняет поиск по задаче task и возвращает обогащённые находки.
 // Цикл прерывается, когда модель отвечает финальным JSON без вызовов
-// инструментов, либо по достижении maxIterations.
+// инструментов; превышение лимита суммарных вызовов инструментов — ошибка.
 func (a *Agent) Run(task string) ([]Finding, error) {
 	history := []ai.HistoryEntry{
 		{Role: "system", Content: systemPrompt},
@@ -69,7 +71,8 @@ func (a *Agent) Run(task string) ([]Finding, error) {
 	}
 
 	specs := a.tools.Specs()
-	for i := 0; i < maxIterations; i++ {
+	toolCalls := 0
+	for {
 		res, err := a.model.ChatTools(history, specs, 0.1)
 		if err != nil {
 			return nil, err
@@ -79,6 +82,12 @@ func (a *Agent) Run(task string) ([]Finding, error) {
 		if len(res.ToolCalls) == 0 {
 			return parseFindings(a.root, res.Content)
 		}
+
+		// Превышение суммарного лимита вызовов — поиск не завершён.
+		if toolCalls+len(res.ToolCalls) > maxToolCalls {
+			return nil, fmt.Errorf("search exceeded the limit of %d tool calls", maxToolCalls)
+		}
+		toolCalls += len(res.ToolCalls)
 
 		// Фиксируем запрошенные вызовы и добавляем результаты инструментов.
 		history = append(history, ai.HistoryEntry{
@@ -99,6 +108,4 @@ func (a *Agent) Run(task string) ([]Finding, error) {
 			})
 		}
 	}
-
-	return nil, fmt.Errorf("search did not finish within %d steps", maxIterations)
 }

@@ -2,6 +2,7 @@ package search
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,29 +130,40 @@ func TestParseFindings_ExcludesSecrets(t *testing.T) {
 	}
 }
 
-// TestAgent_StopsAtIterationLimit проверяет, что агент не зацикливается:
-// если модель бесконечно просит инструменты, Run завершается ошибкой.
-func TestAgent_StopsAtIterationLimit(t *testing.T) {
+// TestAgent_StopsAtToolCallLimit проверяет, что лимит считается по суммарному
+// числу вызовов инструментов, а не по числу обращений к модели: при трёх
+// вызовах за итерацию Run завершается ошибкой раньше maxToolCalls итераций.
+func TestAgent_StopsAtToolCallLimit(t *testing.T) {
 	root := t.TempDir()
-	// Сценарий исчерпается раньше лимита, поэтому scriptedModel начнёт
-	// возвращать финальный ответ. Чтобы проверить именно лимит, модель
-	// всегда просит инструмент.
-	m := &alwaysToolsModel{}
+	m := &alwaysToolsModel{perCall: 3}
 
 	if _, err := NewAgent(root, m).Run("task"); err == nil {
-		t.Fatal("Run must fail when the agent never finishes")
+		t.Fatal("Run must fail when the tool call limit is exceeded")
 	}
-	if m.calls != maxIterations {
-		t.Errorf("expected %d iterations, got %d", maxIterations, m.calls)
+	// Первая итерация, на которой лимит будет превышен, — floor(maxToolCalls/3)+1.
+	if want := maxToolCalls/3 + 1; m.calls != want {
+		t.Errorf("expected %d model calls, got %d", want, m.calls)
 	}
 }
 
-// alwaysToolsModel всегда запрашивает вызов инструмента.
-type alwaysToolsModel struct{ calls int }
+// alwaysToolsModel всегда запрашивает perCall вызовов инструмента с
+// уникальными идентификаторами.
+type alwaysToolsModel struct {
+	calls   int
+	perCall int
+}
 
 func (m *alwaysToolsModel) ChatTools(_ []ai.HistoryEntry, _ []ai.ToolSpec, _ float64) (ai.ChatResult, error) {
 	m.calls++
-	return ai.ChatResult{ToolCalls: []ai.ToolCall{{ID: "c", Name: "glob", Arguments: `{"pattern":"*.go"}`}}}, nil
+	tcs := make([]ai.ToolCall, m.perCall)
+	for i := range tcs {
+		tcs[i] = ai.ToolCall{
+			ID:        fmt.Sprintf("c%d", i),
+			Name:      "glob",
+			Arguments: `{"pattern":"*.go"}`,
+		}
+	}
+	return ai.ChatResult{ToolCalls: tcs}, nil
 }
 
 // TestParseFindings_EnrichesSnippet проверяет, что snippet берётся из файла
