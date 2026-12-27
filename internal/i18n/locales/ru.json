@@ -217,7 +217,6 @@
   "Created default config at %s": "Создана конфигурация по умолчанию: %s",
   "Opening config in %s...": "Открытие конфигурации в %s...",
   "editor failed: %w": "Сбой редактора: %w",
-  "Config saved.": "Конфигурация сохранена.",
 
   "=== internal/virus ===": "",
   "invalid path format. Expected user@ip": "Некорректный формат пути. Ожидается user@ip",

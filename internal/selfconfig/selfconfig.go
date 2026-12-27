@@ -219,7 +219,6 @@ func Edit() error {
 		return fmt.Errorf(i18n.T("editor failed: %w"), err)
 	}
 
-	i18n.Green("Config saved.")
 	return nil
 }
 
