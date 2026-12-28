@@ -1,6 +1,6 @@
 # Dev CLI Tool
 
-Dev is a toolchain that provides a unified interface for working with various language web environments (PHP, Go, Python and JavaScript/Node.js are supported), enabling you to run and build projects, run static and LLM-specific code review, interact with an LLM, explore databases, view logs, run migrations, clear caches, run unit tests, prepare environments, manage Docker, use recipes, check ports and make HTTP requests.
+Dev is a toolchain that provides a unified interface for working with various language web environments (PHP, Go, Python and JavaScript/Node.js are supported), enabling you to run and build projects, run static and LLM-specific code review, interact with an LLM, search the codebase, explore databases, view logs, run migrations, clear caches, run unit tests, prepare environments, manage Docker, use recipes, check ports and make HTTP requests.
 
 ## Features
 
@@ -41,6 +41,12 @@ Dev is a toolchain that provides a unified interface for working with various la
   - `--top N` sets the number of fragments to retrieve (default 5)
   - Embeddings are configured via `EMBED_ENDPOINT`, `EMBED_TOKEN` and `EMBED_MODEL` in the dev config; `EMBED_ENDPOINT` must be an OpenAI-compatible `/v1/embeddings` URL (model defaults to `openai/text-embedding-3-small`)
   - The index (SQLite) and the shared embedding cache live under `~/dev-command/rag/`; running from a parent folder of several projects builds a single cross-project index
+
+- **`dev search <task description>`** – Find code relevant to a development task:
+  - A language model iteratively explores the codebase with three tools: `glob` (find files by pattern), `grep` (search contents by regex) and `read` (read a file or a line range)
+  - Returns a list of findings with paths, line ranges and code snippets
+  - Output is JSON by default (intended for agents); `--md` renders a human-readable markdown report
+  - Uses the same LLM configuration as `dev ai` and `dev rag`
 
 - **`dev db`** – Interactive database explorer: analyze databases in the project, connect, list tables, and view data.
 
@@ -200,6 +206,8 @@ dev ai "install npm"    # ask AI to generate commands
 dev rag                 # show index status and maintenance menu
 dev rag "where is auth handled?"   # semantic search + LLM answer
 dev rag "token validation" --raw   # raw retrieval results (for agents)
+dev search "where is the AI config loaded"  # find code relevant to a task (JSON)
+dev search --md "how are migrations applied"  # human-readable markdown report
 dev db                  # interactive database explorer
 dev logs                # show logs
 dev migrate             # run database migrations
@@ -446,6 +454,7 @@ dev/
 │   ├── recipe/              # Recipe repository, cache and runner
 │   ├── release/             # Release management (release.yml, symlinks)
 │   ├── run/                 # Project runner
+│   ├── search/              # Task-driven code search agent (glob/grep/read)
 │   ├── selfconfig/          # Shared main.conf paths, read and edit
 │   ├── unit/                # Unit test running
 │   ├── update/              # Self-update logic (dev/prod)
