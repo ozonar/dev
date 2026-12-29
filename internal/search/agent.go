@@ -85,7 +85,7 @@ func (a *Agent) Run(task string) ([]Finding, error) {
 
 		// Превышение суммарного лимита вызовов — поиск не завершён.
 		if toolCalls+len(res.ToolCalls) > maxToolCalls {
-			return nil, fmt.Errorf("search exceeded the limit of %d tool calls", maxToolCalls)
+			return nil, fmt.Errorf(i18n.T("search exceeded the limit of %d tool calls"), maxToolCalls)
 		}
 		toolCalls += len(res.ToolCalls)
 
