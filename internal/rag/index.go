@@ -1,7 +1,6 @@
 package rag
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -9,9 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
-	"dev/internal/common"
 	"dev/internal/i18n"
 )
 
@@ -21,28 +18,15 @@ type Embedder interface {
 	EmbedBatch(texts []string) ([][]float32, error)
 }
 
-// maxFileSize — максимальный размер файла для индексации. Крупные файлы
-// (артефакты, дампы, минифицированные библиотеки) не являются исходным кодом
-// и пропускаются. Заодно это гарантирует, что все чанки файла, отправляемые
-// в API эмбеддингов одним батчем, не превысят лимит запроса.
-const maxFileSize = 256 * 1024
+// embedBatchSize — максимум текстов в одном запросе к API эмбеддингов. Один
+// документ может дать сотни чанков, поэтому они отправляются несколькими
+// батчами, а не одним запросом.
+const embedBatchSize = 100
 
-// skipExts — расширения заведомо неиндексируемых файлов: бинарных данных и
-// служебных артефактов (.lock). Они пропускаются без чтения. Это чёрный
-// список, а не белый: код с любым расширением (или без него) всё равно
-// допускается к индексации и проверяется по содержимому.
-var skipExts = map[string]bool{
-	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
-	".ico": true, ".bmp": true, ".tiff": true, ".svgz": true,
-	".pdf": true, ".zip": true, ".gz": true, ".tgz": true, ".bz2": true,
-	".xz": true, ".7z": true, ".rar": true, ".tar": true,
-	".exe": true, ".dll": true, ".so": true, ".dylib": true, ".bin": true,
-	".o": true, ".a": true, ".class": true, ".jar": true, ".war": true,
-	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".eot": true,
-	".mp3": true, ".mp4": true, ".mov": true, ".avi": true, ".webm": true,
-	".sqlite": true, ".db": true, ".pyc": true, ".pyo": true,
-	".cache": true, ".lock": true,
-}
+// embedBatchChars — максимум суммарной длины текстов в одном запросе к API
+// эмбеддингов. Ограничения по числу текстов недостаточно: чанки могут быть
+// длинными, и запрос превысит лимит токенов модели.
+const embedBatchChars = 100_000
 
 // IndexStats описывает результат индексации.
 type IndexStats struct {
@@ -52,35 +36,61 @@ type IndexStats struct {
 	Chunks  int // чанков записано
 }
 
-// Index выполняет полную индексацию проекта в корне root: обходит файлы,
-// разбивает на чанки, получает эмбеддинги (с использованием кэша) и
-// атомарно заменяет прежний индекс этого корня. При сбое прежний индекс
-// остаётся нетронутым.
-func Index(root, model string, emb Embedder) (IndexStats, error) {
-	abs, err := filepath.Abs(root)
+// source — прочитанный источник индексации: хэш сырых байтов файла (признак
+// «изменился ли файл») и текст для чанкинга.
+type source struct {
+	hash string
+	text string
+}
+
+// target — цель индексации. Разные цели добывают текст по-разному (обход
+// проекта против одного документа), но записываются в индекс одинаково.
+type target interface {
+	// indexKey возвращает ключ индекса. Ключ определяет, какой индекс
+	// открывается: для одинакового содержимого он совпадает.
+	indexKey() string
+	// files возвращает относительные пути файлов цели.
+	files() []string
+	// read читает файл цели. ok=false означает, что файл не подлежит
+	// индексации. Ошибка означает, что цель не удалось прочитать.
+	read(rel string) (source, bool, error)
+	// meta возвращает служебные параметры режима. Их изменение требует
+	// полной пересборки индекса (например, версия экстрактора документов).
+	meta() map[string]string
+}
+
+// Index выполняет полную индексацию цели path: если path — директория,
+// обходятся все её файлы; если файл — индексируется только он. Содержимое
+// разбивается на чанки, эмбеддинги берутся из кэша, прежний индекс этой цели
+// атомарно заменяется. При сбое прежний индекс остаётся нетронутым.
+func Index(path, model string, emb Embedder) (IndexStats, error) {
+	tgt, err := resolveTarget(path)
 	if err != nil {
 		return IndexStats{}, err
 	}
-	store, err := Open(indexPath(abs), embeddingsPath())
+	return indexTarget(tgt, model, emb)
+}
+
+// indexTarget индексирует уже разрешённую цель.
+func indexTarget(tgt target, model string, emb Embedder) (IndexStats, error) {
+	store, err := Open(indexPath(tgt.indexKey()), embeddingsPath())
 	if err != nil {
 		return IndexStats{}, err
 	}
 	defer func() { _ = store.Close() }()
 
-	files, err := collectFiles(abs)
-	if err != nil {
-		return IndexStats{}, err
-	}
-
 	var stats IndexStats
 	var plans []FilePlan
-	for _, rel := range files {
-		data, ok := readIndexableFile(abs, rel)
+	for _, rel := range tgt.files() {
+		src, ok, err := tgt.read(rel)
+		if err != nil {
+			return IndexStats{}, err
+		}
 		if !ok {
 			stats.Skipped++
 			continue
 		}
-		plan, err := prepareFile(store, rel, data, model, emb)
+		plan, err := prepareFile(store, rel, src, model, emb)
 		if err != nil {
 			return IndexStats{}, err
 		}
@@ -89,36 +99,40 @@ func Index(root, model string, emb Embedder) (IndexStats, error) {
 		stats.Chunks += len(plan.Chunks)
 	}
 
-	if err := store.ReplaceAll(plans, indexMeta(model)); err != nil {
+	if err := store.ReplaceAll(plans, indexMeta(model, tgt.meta())); err != nil {
 		return IndexStats{}, err
 	}
 	return stats, nil
 }
 
 // Update выполняет инкрементальную синхронизацию индекса: индексирует только
-// новые и изменённые файлы (по sha256 содержимого) и удаляет исчезнувшие.
-// Файл, переставший быть индексируемым (стал бинарным, крупным или не UTF-8),
-// тоже удаляется из индекса. Если сохранённая модель эмбеддингов отличается
-// от текущей, индекс пересобирается полностью — смешивать векторы разных
-// моделей нельзя. Изменения применяются атомарно.
-func Update(root, model string, emb Embedder) (IndexStats, error) {
-	abs, err := filepath.Abs(root)
+// новые и изменённые файлы (по хэшу содержимого) и удаляет исчезнувшие. Файл,
+// переставший быть индексируемым, тоже удаляется из индекса. Если сохранённые
+// параметры режима (модель эмбеддингов, версия экстрактора) отличаются от
+// текущих, индекс пересобирается полностью. Изменения применяются атомарно.
+func Update(path, model string, emb Embedder) (IndexStats, error) {
+	tgt, err := resolveTarget(path)
 	if err != nil {
 		return IndexStats{}, err
 	}
-	store, err := Open(indexPath(abs), embeddingsPath())
+	return updateTarget(tgt, model, emb)
+}
+
+// updateTarget инкрементально синхронизирует индекс уже разрешённой цели.
+func updateTarget(tgt target, model string, emb Embedder) (IndexStats, error) {
+	store, err := Open(indexPath(tgt.indexKey()), embeddingsPath())
 	if err != nil {
 		return IndexStats{}, err
 	}
 
-	storedModel, err := store.Meta("embed_model")
+	rebuild, err := needsRebuild(store, indexMeta(model, tgt.meta()))
 	if err != nil {
 		_ = store.Close()
 		return IndexStats{}, err
 	}
-	if storedModel != "" && storedModel != model {
+	if rebuild {
 		_ = store.Close()
-		return Index(abs, model, emb)
+		return indexTarget(tgt, model, emb)
 	}
 
 	indexed, err := store.Files()
@@ -128,26 +142,25 @@ func Update(root, model string, emb Embedder) (IndexStats, error) {
 	}
 	defer func() { _ = store.Close() }()
 
-	files, err := collectFiles(abs)
-	if err != nil {
-		return IndexStats{}, err
-	}
-
+	files := tgt.files()
 	var stats IndexStats
 	var plans []FilePlan
 	seen := make(map[string]bool, len(files))
 	for _, rel := range files {
-		data, ok := readIndexableFile(abs, rel)
+		src, ok, err := tgt.read(rel)
+		if err != nil {
+			return stats, err
+		}
 		if !ok {
 			// Файл больше не индексируется — он не попадает в seen и будет
 			// удалён из индекса вместе со старыми чанками.
 			continue
 		}
 		seen[rel] = true
-		if rec, ok := indexed[rel]; ok && rec.SHA256 == hashBytes(data) {
+		if rec, ok := indexed[rel]; ok && rec.SHA256 == src.hash {
 			continue // содержимое не изменилось
 		}
-		plan, err := prepareFile(store, rel, data, model, emb)
+		plan, err := prepareFile(store, rel, src, model, emb)
 		if err != nil {
 			return stats, err
 		}
@@ -164,74 +177,107 @@ func Update(root, model string, emb Embedder) (IndexStats, error) {
 		}
 	}
 
-	if err := store.ApplyChanges(plans, removes, indexMeta(model)); err != nil {
+	if err := store.ApplyChanges(plans, removes, indexMeta(model, tgt.meta())); err != nil {
 		return stats, err
 	}
 	return stats, nil
 }
 
+// resolveTarget разбирает цель индексации и возвращает соответствующий режим:
+// каталог — индексация проекта, файл — индексация одного документа.
+// Несуществующая цель — ошибка: молчаливое обнуление индекса недопустимо.
+func resolveTarget(path string) (target, error) {
+	abs, isDir, err := statTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	if isDir {
+		return newProjectTarget(abs)
+	}
+	key, err := indexKey(abs, false)
+	if err != nil {
+		return nil, err
+	}
+	return newDocumentTarget(abs, key), nil
+}
+
+// indexKeyFor возвращает ключ индекса для пути-цели, не выполняя обход.
+func indexKeyFor(path string) (string, error) {
+	abs, isDir, err := statTarget(path)
+	if err != nil {
+		return "", err
+	}
+	return indexKey(abs, isDir)
+}
+
+// indexKey вычисляет ключ индекса для уже разрешённого пути: для каталога —
+// сам путь, для файла — частичный хэш содержимого. Ключ определяет, какой
+// индекс открывается, поэтому одинаковый документ в разных путях использует
+// один индекс, а изменённый файл — новый.
+func indexKey(abs string, isDir bool) (string, error) {
+	if isDir {
+		return abs, nil
+	}
+	return partialHash(abs)
+}
+
+// statTarget возвращает абсолютный путь цели и признак «это каталог».
+func statTarget(path string) (abs string, isDir bool, err error) {
+	abs, err = filepath.Abs(path)
+	if err != nil {
+		return "", false, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", false, err
+	}
+	return abs, info.IsDir(), nil
+}
+
 // indexMeta формирует служебные параметры завершённого индекса.
-func indexMeta(model string) map[string]string {
-	return map[string]string{
+func indexMeta(model string, extra map[string]string) map[string]string {
+	meta := map[string]string{
 		"embed_model": model,
 		"indexed_at":  strconv.FormatInt(time.Now().Unix(), 10),
 	}
-}
-
-// collectFiles возвращает относительные пути всех файлов проекта, исключая
-// служебные и скрытые каталоги, а также пути, игнорируемые .gitignore (в том
-// числе вложенными файлами .gitignore).
-func collectFiles(root string) ([]string, error) {
-	var files []string
-	if err := walkProject(root, root, &gitignoreStack{}, &files); err != nil {
-		return nil, err
+	for key, value := range extra {
+		meta[key] = value
 	}
-	return files, nil
+	return meta
 }
 
-// walkProject рекурсивно обходит каталог dir, накапливая действующие правила
-// .gitignore в стеке. Недоступность корня — фатальная ошибка: иначе пустой
-// список молча обнулил бы индекс. Недоступные вложенные каталоги пропускаются.
-func walkProject(root, dir string, stack *gitignoreStack, files *[]string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if dir == root {
-			return err
+// needsRebuild сообщает, что сохранённые параметры индекса расходятся с
+// ожидаемыми (сменилась модель эмбеддингов или версия экстрактора): тогда
+// индекс пересобирается полностью. Параметр, отсутствующий в сохранённом
+// индексе, пересборку не вызывает — это индекс, собранный без этого признака.
+func needsRebuild(store *Store, expected map[string]string) (bool, error) {
+	for key, want := range expected {
+		if key == "indexed_at" {
+			continue
 		}
-		return nil
-	}
-	stack.push(loadGitignoreScope(root, dir))
-	defer stack.pop()
-
-	for _, e := range entries {
-		full := filepath.Join(dir, e.Name())
-		rel, err := filepath.Rel(root, full)
+		stored, err := store.Meta(key)
 		if err != nil {
-			continue
+			return false, err
 		}
-		rel = filepath.ToSlash(rel)
-		if e.IsDir() {
-			if skipDirName(e.Name()) || stack.match(rel, true) {
-				continue
-			}
-			if err := walkProject(root, full, stack, files); err != nil {
-				return err
-			}
-			continue
+		if stored != "" && stored != want {
+			return true, nil
 		}
-		if stack.match(rel, false) {
-			continue
-		}
-		*files = append(*files, rel)
 	}
-	return nil
+	return false, nil
 }
 
-// skipDirName сообщает, что каталог служебный: из общего списка common
-// (вендоры, кэш, артефакты сборки) или скрытый — его имя начинается с точки
-// (.git, .idea, .vscode и т.п.).
-func skipDirName(name string) bool {
-	return common.SkipDirs[name] || strings.HasPrefix(name, ".")
+// readRawFile читает файл целиком, если он существует и не превышает лимит.
+func readRawFile(root, rel string, maxSize int64) ([]byte, bool) {
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() || info.Size() > maxSize {
+		return nil, false
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, false
+	}
+	return data, true
 }
 
 // isEnvFile сообщает, что имя файла относится к файлам окружения (.env,
@@ -241,35 +287,12 @@ func isEnvFile(name string) bool {
 	return strings.HasPrefix(name, ".env")
 }
 
-// readIndexableFile читает файл и возвращает его содержимое, если он пригоден
-// для индексации: расширение не бинарное, размер в пределах лимита, содержимое
-// — валидный UTF-8 без NUL-байтов. ok=false означает, что файл пропускается.
-func readIndexableFile(root, rel string) (data []byte, ok bool) {
-	name := filepath.Base(rel)
-	if skipExts[strings.ToLower(filepath.Ext(name))] || isEnvFile(name) {
-		return nil, false
-	}
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	info, err := os.Stat(full)
-	if err != nil || info.IsDir() || info.Size() > maxFileSize {
-		return nil, false
-	}
-	data, err = os.ReadFile(full)
-	if err != nil {
-		return nil, false
-	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return nil, false
-	}
-	return data, true
-}
-
-// prepareFile разбивает содержимое на чанки, получает недостающие эмбеддинги
-// (с использованием кэша) и формирует план записи файла в индекс. Векторы
-// кэшируются по мере получения: частичное заполнение кэша при последующем
-// сбое безвредно и ускоряет повторный запуск.
-func prepareFile(store *Store, rel string, data []byte, model string, emb Embedder) (FilePlan, error) {
-	chunks := chunkContent(string(data))
+// prepareFile разбивает текст источника на чанки, получает недостающие
+// эмбеддинги (с использованием кэша) и формирует план записи файла в индекс.
+// Векторы кэшируются по мере получения: частичное заполнение кэша при
+// последующем сбое безвредно и ускоряет повторный запуск.
+func prepareFile(store *Store, rel string, src source, model string, emb Embedder) (FilePlan, error) {
+	chunks := chunkContent(src.text)
 
 	hashes := make([]string, len(chunks))
 	for i, ch := range chunks {
@@ -287,33 +310,57 @@ func prepareFile(store *Store, rel string, data []byte, model string, emb Embedd
 			missingHashes = append(missingHashes, h)
 		}
 	}
-	if len(missingTexts) > 0 {
-		vecs, err := emb.EmbedBatch(missingTexts)
-		if err != nil {
+	for start := 0; start < len(missingTexts); {
+		end := batchEnd(missingTexts, start)
+		if err := embedAndCache(store, model, missingTexts[start:end], missingHashes[start:end], emb); err != nil {
 			return FilePlan{}, err
 		}
-		// Контракт Embedder не гарантирует корректность ответа, поэтому
-		// результат проверяется: иначе возможны паника и запись пустых векторов.
-		if len(vecs) != len(missingTexts) {
-			return FilePlan{}, fmt.Errorf(i18n.T("embedder returned %d vectors for %d inputs"), len(vecs), len(missingTexts))
-		}
-		dim := 0
-		fresh := make(map[string][]float32, len(vecs))
-		for i, v := range vecs {
-			if len(v) == 0 {
-				return FilePlan{}, fmt.Errorf(i18n.T("embedder returned an empty vector for %s"), missingHashes[i])
-			}
-			if dim == 0 {
-				dim = len(v)
-			} else if len(v) != dim {
-				return FilePlan{}, errors.New(i18n.T("embedder returned vectors of different dimensions"))
-			}
-			fresh[missingHashes[i]] = v
-		}
-		if err := store.PutEmbeddings(model, dim, fresh); err != nil {
-			return FilePlan{}, err
-		}
+		start = end
 	}
 
-	return FilePlan{Record: FileRecord{Path: rel, SHA256: hashBytes(data)}, Chunks: chunks}, nil
+	return FilePlan{Record: FileRecord{Path: rel, SHA256: src.hash}, Chunks: chunks}, nil
+}
+
+// batchEnd возвращает конец батча, начиная с start: не более embedBatchSize
+// текстов и не более embedBatchChars символов суммарно. Хотя бы один текст
+// всегда попадает в батч, даже если он длиннее лимита символов.
+func batchEnd(texts []string, start int) int {
+	end := start
+	chars := 0
+	for end < len(texts) && end-start < embedBatchSize {
+		n := len([]rune(texts[end]))
+		if end > start && chars+n > embedBatchChars {
+			break
+		}
+		chars += n
+		end++
+	}
+	return end
+}
+
+// embedAndCache получает эмбеддинги для одного батча текстов и сохраняет их в
+// кэш. Контракт Embedder не гарантирует корректность ответа, поэтому результат
+// проверяется: иначе возможны паника и запись пустых векторов.
+func embedAndCache(store *Store, model string, texts, hashes []string, emb Embedder) error {
+	vecs, err := emb.EmbedBatch(texts)
+	if err != nil {
+		return err
+	}
+	if len(vecs) != len(texts) {
+		return fmt.Errorf(i18n.T("embedder returned %d vectors for %d inputs"), len(vecs), len(texts))
+	}
+	dim := 0
+	fresh := make(map[string][]float32, len(vecs))
+	for i, v := range vecs {
+		if len(v) == 0 {
+			return fmt.Errorf(i18n.T("embedder returned an empty vector for %s"), hashes[i])
+		}
+		if dim == 0 {
+			dim = len(v)
+		} else if len(v) != dim {
+			return errors.New(i18n.T("embedder returned vectors of different dimensions"))
+		}
+		fresh[hashes[i]] = v
+	}
+	return store.PutEmbeddings(model, dim, fresh)
 }

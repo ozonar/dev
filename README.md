@@ -34,9 +34,11 @@ Dev is a toolchain that provides a unified interface for working with various la
   - Interactive loop: execute commands one by one or refine the request
   - Configuration via `~/dev-command/main.conf` or `/etc/dev-command/main.conf`
 
-- **`dev rag [question]`** – Semantic code search and Q&A over a local project index:
+- **`dev rag [question]`** – Semantic search and Q&A over a local project index or a single document:
   - Without arguments: shows the index status and a maintenance menu (index, update, clear)
-  - With a question: ensures the index is up to date, retrieves the most relevant code fragments and answers with the LLM
+  - With a question: ensures the index is up to date, retrieves the most relevant fragments and answers with the LLM
+  - `--path P` selects the target: a directory (the whole project) or a single file (a document such as PDF, DOCX or HTML); defaults to the current directory
+  - For a single file the text is extracted (PDF via a Go library, DOCX and HTML natively) and results are printed as plain text; the index key is a partial hash of the file (size plus the first and last 64 KB), so an unchanged document reuses its index
   - `--raw` prints the raw retrieval results without the LLM answer (intended for agents)
   - `--top N` sets the number of fragments to retrieve (default 5)
   - Embeddings are configured via `EMBED_ENDPOINT`, `EMBED_TOKEN` and `EMBED_MODEL` in the dev config; `EMBED_ENDPOINT` must be an OpenAI-compatible `/v1/embeddings` URL (model defaults to `openai/text-embedding-3-small`)

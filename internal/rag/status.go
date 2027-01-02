@@ -18,16 +18,22 @@ type Status struct {
 
 // GetStatus возвращает состояние индекса проекта с корнем root. Отсутствие
 // индекса — не ошибка: Exists остаётся false.
-func GetStatus(root string) (Status, error) {
-	abs, err := filepath.Abs(root)
+func GetStatus(path string) (Status, error) {
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return Status{}, err
 	}
+	// Недоступная цель не мешает показать статус: индекс мог остаться от
+	// прежнего запуска, а ключом каталога служит сам путь.
+	key, err := indexKeyFor(abs)
+	if err != nil {
+		key = abs
+	}
 	st := Status{Root: abs}
-	if _, err := os.Stat(indexPath(abs)); err != nil {
+	if _, err := os.Stat(indexPath(key)); err != nil {
 		return st, nil
 	}
-	store, err := Open(indexPath(abs), embeddingsPath())
+	store, err := Open(indexPath(key), embeddingsPath())
 	if err != nil {
 		return Status{}, err
 	}
@@ -48,12 +54,17 @@ func GetStatus(root string) (Status, error) {
 	return st, nil
 }
 
-// Clear удаляет индекс проекта вместе с его каталогом. Общий кэш эмбеддингов
+// Clear удаляет индекс цели вместе с его каталогом. Общий кэш эмбеддингов
 // не трогается: он переиспользуется другими индексами.
-func Clear(root string) error {
-	abs, err := filepath.Abs(root)
+func Clear(path string) error {
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(filepath.Dir(indexPath(abs)))
+	// Недоступная цель не мешает очистке: ключом каталога служит сам путь.
+	key, err := indexKeyFor(abs)
+	if err != nil {
+		key = abs
+	}
+	return os.RemoveAll(filepath.Dir(indexPath(key)))
 }

@@ -12,11 +12,12 @@ func Dir() string {
 	return filepath.Join(selfconfig.Dir(), "rag")
 }
 
-// indexPath возвращает путь к индексу проекта с корнем root. Каждый корень
-// имеет свой индекс; имя каталога — хэш абсолютного пути корня, поэтому
-// запуск из разных папок не смешивает индексы.
-func indexPath(root string) string {
-	return filepath.Join(Dir(), hashBytes([]byte(root))[:16], "index.db")
+// indexPath возвращает путь к индексу цели с ключом key. Каждая цель имеет
+// свой индекс; имя каталога — хэш ключа, поэтому разные цели не смешиваются.
+// Ключом каталога служит его абсолютный путь, ключом документа — частичный
+// хэш его содержимого.
+func indexPath(key string) string {
+	return filepath.Join(Dir(), hashBytes([]byte(key))[:16], "index.db")
 }
 
 // embeddingsPath возвращает путь к общему кэшу эмбеддингов.

@@ -3,7 +3,6 @@ package rag
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 	"sort"
 
 	"dev/internal/i18n"
@@ -21,12 +20,12 @@ type Result struct {
 // Search находит topK ближайших к запросу чанков по косинусной близости.
 // Вектор запроса вычисляет вызывающая сторона; его размерность должна
 // совпадать с моделью индекса — иначе вернётся ошибка, а не неверный результат.
-func Search(root, model string, queryVec []float32, topK int) ([]Result, error) {
-	abs, err := filepath.Abs(root)
+func Search(path, model string, queryVec []float32, topK int) ([]Result, error) {
+	key, err := indexKeyFor(path)
 	if err != nil {
 		return nil, err
 	}
-	store, err := Open(indexPath(abs), embeddingsPath())
+	store, err := Open(indexPath(key), embeddingsPath())
 	if err != nil {
 		return nil, err
 	}
